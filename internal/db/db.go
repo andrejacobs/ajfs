@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/andrejacobs/ajfs/internal/path"
+	"github.com/andrejacobs/go-aj/ajhash"
 	"github.com/andrejacobs/go-aj/ajio/trackedoffset"
 	"github.com/andrejacobs/go-aj/ajio/vardata"
 	"github.com/andrejacobs/go-aj/ajmath/safe"
@@ -94,6 +95,19 @@ type DatabaseFile struct {
 // root is the file path that the database will represents and that will be used to scan the file hierarchy.
 // features indicate the expected features that will be present in the database.
 func CreateDatabase(path string, root string, features FeatureFlags) (*DatabaseFile, error) {
+	dbf, err := createDatabase(path, root, features)
+	if err != nil {
+		if (dbf != nil) && (dbf.file != nil) {
+			// Remove the partially created file
+			_ = dbf.file.Close()
+			_ = os.Remove(path)
+		}
+		return nil, err
+	}
+	return dbf, nil
+}
+
+func createDatabase(path string, root string, features FeatureFlags) (*DatabaseFile, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the absolute root path from %q. %w", root, err)
@@ -107,7 +121,7 @@ func CreateDatabase(path string, root string, features FeatureFlags) (*DatabaseF
 
 	dbf.file, err = trackedoffset.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create the ajfs database file. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to create the ajfs database file. path: %q. %w", path, err)
 	}
 
 	dbf.checksumHasher = crc32.NewIEEE()
@@ -116,34 +130,34 @@ func CreateDatabase(path string, root string, features FeatureFlags) (*DatabaseF
 	// Write prefix
 	dbf.prefixHeader.init()
 	if err := dbf.prefixHeader.write(dbf.file); err != nil {
-		return nil, fmt.Errorf("failed to write the ajfs prefix header. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to write the ajfs prefix header. path: %q. %w", path, err)
 	}
 
 	// Write initial empty header (this should be updated before finishing the file)
 	if err := dbf.header.write(dbf.file); err != nil {
-		return nil, fmt.Errorf("failed to write the ajfs header. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to write the ajfs header. path: %q. %w", path, err)
 	}
 
 	// Root entry
 	dbf.root.path = absRoot
 	if err := dbf.root.write(dbf.checksumWriter); err != nil {
-		return nil, fmt.Errorf("failed to write the ajfs root entry. path: %s. %w", path, err)
+		return dbf, fmt.Errorf("failed to write the ajfs root entry. path: %s. %w", path, err)
 	}
 
 	// Meta entry
 	dbf.meta.init()
 	if err := dbf.meta.write(dbf.checksumWriter); err != nil {
-		return nil, fmt.Errorf("failed to write the ajfs meta entry. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to write the ajfs meta entry. path: %q. %w", path, err)
 	}
 
 	if err := dbf.file.Flush(); err != nil {
-		return nil, fmt.Errorf("failed to create the ajfs database. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to create the ajfs database. path: %q. %w", path, err)
 	}
 
 	// Determine the start of the path object entries
 	dbf.header.EntriesOffset, err = safe.Uint64ToUint32(dbf.file.Offset())
 	if err != nil {
-		return nil, fmt.Errorf("failed to set the ajfs EntriesOffset. %w", err)
+		return dbf, fmt.Errorf("failed to set the ajfs EntriesOffset. %w", err)
 	}
 
 	dbf.entryLookups = make([]entryLookup, 0, 256)
@@ -157,6 +171,17 @@ func CreateDatabase(path string, root string, features FeatureFlags) (*DatabaseF
 
 // Open an existing database file (as read-only) and check the signature is valid and the version is supported.
 func OpenDatabase(path string) (*DatabaseFile, error) {
+	dbf, err := openDatabase(path)
+	if err != nil {
+		if (dbf != nil) && (dbf.file != nil) {
+			_ = dbf.file.Close()
+		}
+		return nil, err
+	}
+	return dbf, nil
+}
+
+func openDatabase(path string) (*DatabaseFile, error) {
 	dbf := &DatabaseFile{
 		path: path,
 	}
@@ -164,11 +189,11 @@ func OpenDatabase(path string) (*DatabaseFile, error) {
 	var err error
 	dbf.file, err = trackedoffset.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open the ajfs database file. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to open the ajfs database file. path: %q. %w", path, err)
 	}
 
 	if err = dbf.readHeadersAndVerify(); err != nil {
-		return nil, err
+		return dbf, err
 	}
 
 	return dbf, nil
@@ -176,6 +201,17 @@ func OpenDatabase(path string) (*DatabaseFile, error) {
 
 // Open an existing database file (read-write) to resume processing of extra features.
 func ResumeDatabase(path string) (*DatabaseFile, error) {
+	dbf, err := resumeDatabase(path)
+	if err != nil {
+		if (dbf != nil) && (dbf.file != nil) {
+			_ = dbf.file.Close()
+		}
+		return nil, err
+	}
+	return dbf, nil
+}
+
+func resumeDatabase(path string) (*DatabaseFile, error) {
 	dbf := &DatabaseFile{
 		path:     path,
 		resuming: true,
@@ -184,18 +220,18 @@ func ResumeDatabase(path string) (*DatabaseFile, error) {
 	var err error
 	dbf.file, err = trackedoffset.OpenFile(path, os.O_RDWR|os.O_EXCL, 0)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open the ajfs database file. path: %q. %w", path, err)
+		return dbf, fmt.Errorf("failed to open the ajfs database file. path: %q. %w", path, err)
 	}
 
 	if err = dbf.readHeadersAndVerify(); err != nil {
-		return nil, err
+		return dbf, err
 	}
 
 	dbf.creating = true
 
 	if dbf.Features().HasHashTable() {
 		if err = dbf.resumeHashTable(); err != nil {
-			return nil, err
+			return dbf, err
 		}
 	}
 
@@ -217,6 +253,10 @@ func (dbf *DatabaseFile) readHeadersAndVerify() error {
 	// Read the header
 	if err := dbf.header.read(dbf.file); err != nil {
 		return fmt.Errorf("failed to read the ajfs header. path: %q. %w", dbf.path, err)
+	}
+
+	if err := dbf.validateHeader(); err != nil {
+		return fmt.Errorf("invalid ajfs header, the database might be damaged. path: %q. %w", dbf.path, err)
 	}
 
 	// Read the root info
@@ -243,31 +283,35 @@ func (dbf *DatabaseFile) Close() error {
 		return nil
 	}
 
+	var err error
 	if dbf.creating {
-		if err := dbf.Flush(); err != nil {
-			return err
-		}
-
-		if !dbf.resuming {
-			if err := dbf.finishCreation(); err != nil {
-				return err
-			}
-		}
-
-		if err := dbf.file.Sync(); err != nil {
-			return err
-		}
+		err = dbf.finishWriting()
 	}
 
-	if err := dbf.file.Close(); err != nil {
-		return err
+	// Always close the file, even when finishing failed
+	if closeErr := dbf.file.Close(); err == nil {
+		err = closeErr
 	}
 
 	dbf.file = nil
 	dbf.entryLookups = nil
 	dbf.fileIndices = nil
 
-	return nil
+	return err
+}
+
+func (dbf *DatabaseFile) finishWriting() error {
+	if err := dbf.Flush(); err != nil {
+		return err
+	}
+
+	if !dbf.resuming {
+		if err := dbf.finishCreation(); err != nil {
+			return err
+		}
+	}
+
+	return dbf.file.Sync()
 }
 
 // Called when the app has to shutdown before the database could be created.
@@ -373,7 +417,7 @@ func (dbf *DatabaseFile) WriteEntry(pi *path.Info) error {
 
 // Read the path info object with the specified index.
 func (dbf *DatabaseFile) ReadEntryAtIndex(idx int) (path.Info, error) {
-	if idx >= int(dbf.header.EntriesCount) {
+	if (idx < 0) || (idx >= int(dbf.header.EntriesCount)) {
 		panic(fmt.Sprintf("invalid index %d, EntriesCount = %d", idx, dbf.header.EntriesCount))
 	}
 
@@ -728,7 +772,7 @@ type rootEntry struct {
 }
 
 func (s *rootEntry) read(r vardata.Reader) error {
-	path, _, err := varData.ReadString(r)
+	path, err := readVarString(r)
 	if err != nil {
 		return fmt.Errorf("failed to read the root path. %w", err)
 	}
@@ -737,7 +781,7 @@ func (s *rootEntry) read(r vardata.Reader) error {
 }
 
 func (s *rootEntry) write(w io.Writer) error {
-	_, err := varData.WriteString(w, s.path)
+	err := writeVarString(w, s.path)
 	if err != nil {
 		return fmt.Errorf("failed to write the root path. %w", err)
 	}
@@ -766,25 +810,25 @@ func (s *MetaEntry) init() {
 }
 
 func (s *MetaEntry) read(r vardata.Reader) error {
-	tool, _, err := varData.ReadString(r)
+	tool, err := readVarString(r)
 	if err != nil {
 		return fmt.Errorf("failed to read the tool info. %w", err)
 	}
 	s.Tool = tool
 
-	os, _, err := varData.ReadString(r)
+	os, err := readVarString(r)
 	if err != nil {
 		return fmt.Errorf("failed to read the operating system. %w", err)
 	}
 	s.OS = os
 
-	arch, _, err := varData.ReadString(r)
+	arch, err := readVarString(r)
 	if err != nil {
 		return fmt.Errorf("failed to read the architecture. %w", err)
 	}
 	s.Arch = arch
 
-	data, _, err := varData.Read(r, nil)
+	data, err := readVarData(r)
 	if err != nil {
 		return fmt.Errorf("failed to read creation time. %w", err)
 	}
@@ -796,17 +840,17 @@ func (s *MetaEntry) read(r vardata.Reader) error {
 }
 
 func (s *MetaEntry) write(w io.Writer) error {
-	_, err := varData.WriteString(w, s.Tool)
+	err := writeVarString(w, s.Tool)
 	if err != nil {
 		return fmt.Errorf("failed to write the tool info. %w", err)
 	}
 
-	_, err = varData.WriteString(w, s.OS)
+	err = writeVarString(w, s.OS)
 	if err != nil {
 		return fmt.Errorf("failed to write the operating system. %w", err)
 	}
 
-	_, err = varData.WriteString(w, s.Arch)
+	err = writeVarString(w, s.Arch)
 	if err != nil {
 		return fmt.Errorf("failed to write the architecture. %w", err)
 	}
@@ -815,7 +859,7 @@ func (s *MetaEntry) write(w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("failed to write creation time (encoding failed). %w", err)
 	}
-	if _, err := varData.Write(w, data); err != nil {
+	if err := writeVarData(w, data); err != nil {
 		return fmt.Errorf("failed to write creation time. %w", err)
 	}
 
@@ -847,7 +891,7 @@ func (s *pathEntry) read(r vardata.Reader) error {
 	}
 
 	// ModTime
-	data, _, err := varData.Read(r, nil)
+	data, err := readVarData(r)
 	if err != nil {
 		return fmt.Errorf("failed to read path entry modification time. %w", err)
 	}
@@ -856,7 +900,7 @@ func (s *pathEntry) read(r vardata.Reader) error {
 	}
 
 	// Path
-	data, _, err = varData.Read(r, nil)
+	data, err = readVarData(r)
 	if err != nil {
 		return fmt.Errorf("failed to read path entry's path string. %w", err)
 	}
@@ -875,12 +919,12 @@ func (s *pathEntry) write(w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("failed to write path entry modification time (encoding failed). path: %q. %w", s.path, err)
 	}
-	if _, err := varData.Write(w, data); err != nil {
+	if err := writeVarData(w, data); err != nil {
 		return fmt.Errorf("failed to write path entry modification time. path: %q. %w", s.path, err)
 	}
 
 	// Path
-	if _, err := varData.WriteString(w, s.path); err != nil {
+	if err := writeVarString(w, s.path); err != nil {
 		return fmt.Errorf("failed to write path entry's path string. path: %q. %w", s.path, err)
 	}
 
@@ -976,3 +1020,58 @@ var toolMeta = fmt.Sprintf("ajfs: %s", buildinfo.VersionString())
 const (
 	currentVersion = uint16(1)
 )
+
+//-----------------------------------------------------------------------------
+// Validation
+
+// Every entry takes at least this many bytes in the entry lookup table.
+var entryLookupSize = binary.Size(entryLookup{})
+
+// validateHeader does basic sanity checks on the header that was read from
+// disk, before any of its values are used to allocate memory or to seek.
+func (dbf *DatabaseFile) validateHeader() error {
+	fi, err := dbf.file.Stat()
+	if err != nil {
+		return err
+	}
+	fileSize := uint64(fi.Size()) //nolint:gosec // disable G115 (file sizes are never negative)
+	h := &dbf.header
+
+	if h.Features&^FeatureFlags(FeatureHashTable) != 0 {
+		return fmt.Errorf("unknown feature flags %#x", h.Features)
+	}
+	if h.FileEntriesCount > h.EntriesCount {
+		return fmt.Errorf("file entries count %d is bigger than the entries count %d", h.FileEntriesCount, h.EntriesCount)
+	}
+
+	for name, offset := range map[string]uint32{
+		"entries":      h.EntriesOffset,
+		"lookup table": h.EntriesLookupTableOffset,
+		"features":     h.FeaturesOffset,
+		"hash table":   h.HashTableOffset,
+	} {
+		if uint64(offset) > fileSize {
+			return fmt.Errorf("%s offset %d is beyond the end of the file (%d bytes)", name, offset, fileSize)
+		}
+	}
+
+	if uint64(h.EntriesCount)*uint64(entryLookupSize) > fileSize {
+		return fmt.Errorf("entries count %d does not fit inside of the file (%d bytes)", h.EntriesCount, fileSize)
+	}
+
+	if h.Features.HasHashTable() && (h.HashTableOffset == 0) {
+		return fmt.Errorf("the hash table feature is set but the hash table offset is 0")
+	}
+
+	return nil
+}
+
+// validAlgo reports whether the hashing algorithm read from disk is one that is supported.
+func validAlgo(algo ajhash.Algo) bool {
+	switch algo {
+	case ajhash.AlgoSHA1, ajhash.AlgoSHA256, ajhash.AlgoSHA512:
+		return true
+	default:
+		return false
+	}
+}

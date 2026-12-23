@@ -240,6 +240,9 @@ func (dbf *DatabaseFile) ReadHashTableEntries(fn ReadHashTableEntryFn) error {
 		if err != nil {
 			return fmt.Errorf("failed to read the hash table entry at index %d (path entry index %d will cause integer overflow). %w", i, entry.Index, err)
 		}
+		if entry.Index >= dbf.header.EntriesCount {
+			return fmt.Errorf("invalid hash table entry at index %d (path entry index %d is out of range), the database might be damaged", i, entry.Index)
+		}
 
 		if err := fn(idx, entry.Hash); err != nil {
 			if err == SkipAll {
@@ -434,6 +437,10 @@ func (dbf *DatabaseFile) readHashTableHeader() (hashTableHeader, error) {
 		return header, fmt.Errorf("failed to read the hash table header. %w", err)
 	}
 
+	if !validAlgo(header.Algo) {
+		return header, fmt.Errorf("unsupported hashing algorithm %d in the hash table header, the database might be damaged", header.Algo)
+	}
+
 	if dbf.header.FileEntriesCount != header.EntriesCount {
 		return header, fmt.Errorf("the number of hash table entries %d does not match the number of file path entries %d in the database", header.EntriesCount, dbf.header.FileEntriesCount)
 	}
@@ -470,6 +477,9 @@ func (dbf *DatabaseFile) resumeHashTable() error {
 			return fmt.Errorf("failed to read the hash table entry at index %d. %w", i, err)
 		}
 
+		if entry.Index >= dbf.header.EntriesCount {
+			return fmt.Errorf("invalid hash table entry at index %d (path entry index %d is out of range), the database might be damaged", i, entry.Index)
+		}
 		dbf.createHashTable.offsets[entry.Index] = offset
 	}
 

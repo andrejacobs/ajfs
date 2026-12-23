@@ -112,7 +112,13 @@ test-cover:
 	$(eval COVERAGE_REPORT := ${REPORT_OUTPUT_DIR}/codecoverage)
 	@mkdir -p "${REPORT_OUTPUT_DIR}"
 	@go test -v -count=1 -race ./... -coverprofile="${COVERAGE_REPORT}"
-	
+
+# Fuzz the database reader with damaged files (override with FUZZTIME=5m)
+FUZZTIME ?= 30s
+.PHONY: fuzz
+fuzz:
+	@go test -run='^$$' -fuzz=FuzzOpenDatabase -fuzztime=${FUZZTIME} ./internal/db
+
 # Check that the source code is formatted correctly according to the gofmt standards
 .PHONY: check-formatting
 check-formatting:
