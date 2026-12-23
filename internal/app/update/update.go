@@ -106,8 +106,15 @@ func Run(cfg Config) error {
 		}
 	}
 
+	// Errors wrapping config.ErrPartial (e.g. unreadable paths that were skipped)
+	// still produced a valid database and are reported at the end.
+	var partialErrs []error
+
 	if err = scan.Run(scanCfg); err != nil {
-		return errFn(err)
+		if !errors.Is(err, config.ErrPartial) {
+			return errFn(err)
+		}
+		partialErrs = append(partialErrs, err)
 	}
 
 	// Copy existing hashes over for matching entries
@@ -152,13 +159,23 @@ func Run(cfg Config) error {
 			CommonConfig: cfg.CommonConfig,
 		}
 		if err = resume.Run(resumeCfg); err != nil {
-			// Only state in which we will keep the backup and new one
-			return err
+			if !errors.Is(err, config.ErrPartial) {
+				// Only state in which we will keep the backup and new one
+				return err
+			}
+			partialErrs = append(partialErrs, err)
 		}
 	}
 
-	// Delete the back up
-	return os.Remove(backupDbPath)
+	// Delete the back up (it needs to be closed first on Windows)
+	if err = oldDbf.Close(); err != nil {
+		return err
+	}
+	if err = os.Remove(backupDbPath); err != nil {
+		return err
+	}
+
+	return errors.Join(partialErrs...)
 }
 
 // unchangedFile reports whether the new entry is still the same regular file

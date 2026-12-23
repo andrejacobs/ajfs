@@ -665,7 +665,8 @@ func makeTempDatabase(cfg Config, path string) (string, func(), error) {
 	}
 	scanCfg.DbPath = dbPath
 
-	if err := scan.Run(scanCfg); err != nil {
+	// Paths that could not be read are reported by scan and do not stop the diff
+	if err := scan.Run(scanCfg); (err != nil) && !errors.Is(err, config.ErrPartial) {
 		cleanup()
 		return "", nil, err
 	}

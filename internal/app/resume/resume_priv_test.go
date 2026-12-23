@@ -80,7 +80,8 @@ func TestResumeWithHashingErrors(t *testing.T) {
 	var errOutput bytes.Buffer
 	resumeCfg.Stderr = &errOutput
 	err = Run(resumeCfg)
-	require.NoError(t, err)
+	// Completed, but with files that could not be hashed
+	require.ErrorIs(t, err, config.ErrPartial)
 	require.Contains(t, errOutput.String(), expErrMsg)
 
 	// Check incomplete hashes

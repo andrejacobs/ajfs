@@ -23,25 +23,22 @@ package scan
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
-	"io"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/andrejacobs/ajfs/internal/app/config"
+	"github.com/andrejacobs/ajfs/internal/app/hashing"
 	"github.com/andrejacobs/ajfs/internal/db"
-	"github.com/andrejacobs/ajfs/internal/path"
 	"github.com/andrejacobs/ajfs/internal/scanner"
 	"github.com/andrejacobs/go-aj/ajhash"
 	"github.com/andrejacobs/go-aj/file"
 	"github.com/andrejacobs/go-aj/stats"
-	"github.com/schollz/progressbar/v3"
 )
 
 // Config for the ajfs scan command.
@@ -53,26 +50,30 @@ type Config struct {
 
 	ForceOverride bool // Override any existing database file.
 
-	CalculateHashes bool        // Calculate file signature hashes.
-	Algo            ajhash.Algo // Algorithm to use for calculating the hashes.
-	hashFn          hashFn      // Hashing function
+	CalculateHashes bool           // Calculate file signature hashes.
+	Algo            ajhash.Algo    // Algorithm to use for calculating the hashes.
+	hashFn          hashing.HashFn // Hashing function
 
 	DryRun   bool // Only display files and directories that would have been stored in the database.
 	InitOnly bool // The initial database will be created without long running processes (hashing).
 
-	simulateScanningError bool // Cause an error while scanning.
-	simulateHashingError  bool // Cause an error while calculating file signature hashes.
+	// Strict fails the scan on the first path that can't be read. By default
+	// such paths are reported, skipped and Run returns an error wrapping
+	// [config.ErrPartial] once the database has been written.
+	Strict bool
+
+	simulateScanningError      bool // Cause an error while scanning.
+	simulateHashingError       bool // Cause an error while calculating file signature hashes.
+	simulateInterruptAfterScan bool // Behave as if Ctrl+C was pressed right after the scan finished.
 }
 
-// The hashing function to be used for calculating file signature hashes.
-type hashFn func(ctx context.Context, path string, hasher hash.Hash, w io.Writer) ([]byte, uint64, error)
-
 // Process the ajfs scan command.
+//
+// The database is first written to a temporary file next to cfg.DbPath and
+// only renamed to cfg.DbPath once it is complete. An existing database (when
+// using ForceOverride) is thus only replaced by a complete one, and an
+// interrupted or failed scan never leaves a damaged file behind.
 func Run(cfg Config) error {
-	if cfg.hashFn == nil {
-		cfg.hashFn = file.Hash
-	}
-
 	if cfg.DryRun {
 		return dryRun(cfg)
 	}
@@ -84,15 +85,8 @@ func Run(cfg Config) error {
 		return fmt.Errorf("failed to create the ajfs database. %w", err)
 	}
 
-	if exists {
-		if cfg.ForceOverride {
-			cfg.VerbosePrintln(fmt.Sprintf("Removing database file %q because --force is specified", cfg.DbPath))
-			if err = os.Remove(cfg.DbPath); err != nil {
-				return fmt.Errorf("failed to remove existing file %q with --force. %w", cfg.DbPath, err)
-			}
-		} else {
-			return fmt.Errorf("failed to create the ajfs database because a file already exists at %q", cfg.DbPath)
-		}
+	if exists && !cfg.ForceOverride {
+		return fmt.Errorf("failed to create the ajfs database because a file already exists at %q", cfg.DbPath)
 	}
 
 	features := db.FeatureFlags(db.FeatureJustEntries)
@@ -101,93 +95,129 @@ func Run(cfg Config) error {
 		cfg.VerbosePrintln("Will be creating a hash table")
 	}
 
-	cfg.VerbosePrintln(fmt.Sprintf("Creating database file at %q", cfg.DbPath))
-	dbf, err := db.CreateDatabase(cfg.DbPath, cfg.Root, db.FeatureFlags(features))
+	tempPath, err := TempPathFor(cfg.DbPath)
 	if err != nil {
 		return err
 	}
 
-	safeToShutdown := false
+	cfg.VerbosePrintln(fmt.Sprintf("Creating database file at %q", cfg.DbPath))
+	dbf, err := db.CreateDatabase(tempPath, cfg.Root, features)
+	if err != nil {
+		return err
+	}
 
+	committed := false
 	defer func() {
-		if safeToShutdown {
-			// Only close and verify if we did not encounter an error during the scanning process
-			if err := dbf.Close(); err != nil {
-				fmt.Fprintln(cfg.Stderr, err)
-			}
-		} else {
-			// Close file and remove it since it is damaged
-			cfg.Errorln("\nApp was interrupted and the ajfs database file is incomplete. File will be deleted.")
+		if !committed {
+			// Close and remove the incomplete temporary file
 			_ = dbf.Interrupted()
+			_ = os.Remove(tempPath)
 		}
 	}()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	signalCtx, stop := config.InterruptContext()
+	defer stop()
+	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
 
-	// Hook into listening for the SIGINT (Ctrl+C) and SIGTERM signals
-	signalCh := make(chan os.Signal, 1)
-	interruptedCh := make(chan bool, 1)
-	signal.Notify(signalCh, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		rcv := <-signalCh
-		cfg.VerbosePrintln(fmt.Sprintf("\nReceived signal: %s", rcv))
-
-		cancel()
-
-		interruptedCh <- true
-	}()
-
 	// Perform the scan
+	skipped := 0
 	s := scanner.NewScanner()
 	s.FileIncluder = cfg.FileIncluder
 	s.DirIncluder = cfg.DirIncluder
 	s.FileExcluder = cfg.FileExcluder
 	s.DirExcluder = cfg.DirExcluder
+	s.Strict = cfg.Strict
+	// Never index the database itself (or its update backup) when it is inside of the root path
+	s.ExcludeFiles = []string{tempPath, cfg.DbPath, cfg.DbPath + ".bak"}
+	s.OnSkip = func(p string, err error) {
+		skipped++
+		cfg.Errorln(fmt.Sprintf("skipping %q. %v", p, err))
+	}
 
 	cfg.ProgressPrintln("Scanning ...")
 	startTime := time.Now()
 	if err = s.Scan(ctx, dbf); err != nil {
+		if ctx.Err() != nil {
+			cfg.Errorln("\nApp was interrupted and the ajfs database file is incomplete. File will be deleted.")
+		}
 		return err
 	}
 	if cfg.Verbose {
 		stats.PrintTimeTaken(cfg.Stdout, "scanning", startTime, time.Now())
 	}
 
-	safeToShutdown = true
+	if cfg.simulateInterruptAfterScan {
+		cancel()
+	}
+
+	// From here on the database is valid. Errors while hashing leave entries
+	// with a zero hash that can be completed later with resume.
+	var hashErr error
+	var hashResult hashing.Result
 
 	if cfg.simulateScanningError {
+		hashErr = fmt.Errorf("simulating an error while scanning")
+	}
+
+	if cfg.CalculateHashes {
+		// The hash table is always written when it was asked for (even when
+		// interrupted) so that the database is complete and resumable.
+		cfg.VerbosePrintln("Creating initial hash table ...")
 		if err := dbf.StartHashTable(cfg.Algo); err != nil {
 			return err
 		}
-
 		if err := dbf.FinishHashTable(); err != nil {
 			return err
 		}
 
-		return fmt.Errorf("simulating an error while scanning")
-	}
-
-	if cfg.CalculateHashes && (ctx.Err() == nil) {
-		if err = calculateHashes(ctx, cfg, dbf); err != nil {
-			if !errors.Is(err, context.Canceled) {
-				return err
-			}
+		switch {
+		case hashErr != nil:
+			// simulated scanning error
+		case cfg.simulateHashingError:
+			hashErr = fmt.Errorf("simulating an error while calculating file signature hashes")
+		case cfg.InitOnly:
+			cfg.VerbosePrintln("Skipping calculation because of InitOnly")
+		case ctx.Err() != nil:
+			// interrupted, handled below
+		default:
+			hashErr = calculateHashes(ctx, cfg, dbf, &hashResult)
 		}
 	}
 
-	select {
-	case <-interruptedCh:
-		if !safeToShutdown {
-			cfg.Errorln("\nApp was interrupted and the ajfs database file is incomplete. File will be deleted.")
-			if err = dbf.Interrupted(); err != nil {
-				return err
-			}
-			return nil
+	if err := dbf.Close(); err != nil {
+		return err
+	}
+
+	if err := os.Rename(tempPath, cfg.DbPath); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("failed to move the database from %q to %q. %w", tempPath, cfg.DbPath, err)
+	}
+	committed = true
+
+	interrupted := (ctx.Err() != nil) || errors.Is(hashErr, context.Canceled)
+	if interrupted {
+		cfg.Errorln("\nApp was interrupted, however the ajfs database file is still valid.")
+		if cfg.CalculateHashes {
+			cfg.Errorln("Use 'ajfs resume' to finish calculating the file signature hashes.")
+			return fmt.Errorf("%w: interrupted before all the file signature hashes were calculated", config.ErrPartial)
 		}
-		cfg.VerbosePrintln("App was interrupted, however the ajfs database file is still valid.")
-	default:
+		return nil
+	}
+
+	if hashErr != nil {
+		return hashErr
+	}
+
+	var partial []error
+	if skipped > 0 {
+		partial = append(partial, fmt.Errorf("%w: skipped %d path(s) that could not be read", config.ErrPartial, skipped))
+	}
+	if err := hashResult.PartialError(); err != nil {
+		partial = append(partial, err)
+	}
+	if len(partial) > 0 {
+		return errors.Join(partial...)
 	}
 
 	cfg.VerbosePrintln("Done!")
@@ -195,83 +225,24 @@ func Run(cfg Config) error {
 	return nil
 }
 
-func calculateHashes(ctx context.Context, cfg Config, dbf *db.DatabaseFile) error {
+func calculateHashes(ctx context.Context, cfg Config, dbf *db.DatabaseFile, result *hashing.Result) error {
 	if cfg.Verbose {
 		defer stats.MeasureElapsedTime(cfg.Stdout, "calculating file signatures", time.Now())
 	}
 
-	cfg.VerbosePrintln("Calculating file signature hashes ...")
-	cfg.VerbosePrintln(fmt.Sprintf("  Algorithm: %s", cfg.Algo))
+	var err error
+	*result, err = hashing.Run(ctx, cfg.CommonConfig, dbf, cfg.hashFn)
+	return err
+}
 
-	// Write the initial hash table
-	cfg.VerbosePrintln("Creating initial hash table ...")
-	if err := dbf.StartHashTable(cfg.Algo); err != nil {
-		return err
+// TempPathFor returns a unique, not yet existing, path in the same directory
+// as path. It is used to write a database before atomically renaming it.
+func TempPathFor(path string) (string, error) {
+	var buf [6]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
 	}
-
-	if err := dbf.FinishHashTable(); err != nil {
-		return err
-	}
-
-	if cfg.InitOnly {
-		cfg.VerbosePrintln("Skipping calculation because of InitOnly")
-		return nil
-	}
-
-	var progress *progressbar.ProgressBar
-	count := 0
-	totalCount := uint64(0)
-
-	if cfg.Progress {
-		cfg.ProgressPrintln("Calculating progress information ...")
-		stats, err := dbf.CalculateStats()
-		if err != nil {
-			return err
-		}
-
-		progress = progressbar.DefaultBytes(int64(stats.TotalFileSize)) //nolint:gosec // disable G115
-		totalCount = stats.FileCount
-	}
-
-	if cfg.simulateHashingError {
-		return fmt.Errorf("simulating an error while calculating file signature hashes")
-	}
-
-	err := dbf.EntriesNeedHashing(func(idx int, pi path.Info) error {
-
-		if progress != nil {
-			progress.Describe(fmt.Sprintf("[%d/%d]", count+1, totalCount))
-		} else {
-			cfg.VerbosePrintln(fmt.Sprintf("Hashing %q", pi.Path))
-		}
-
-		path := filepath.Join(dbf.RootPath(), pi.Path)
-		hash, _, err := cfg.hashFn(ctx, path, cfg.Algo.Hasher(), progress)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return err
-			}
-
-			// Continue hashing
-			fmt.Fprintf(cfg.Stderr, "failed to calculate the hash for %q. %v\n", path, err)
-		} else {
-			if err = dbf.WriteHashEntry(idx, hash); err != nil {
-				return fmt.Errorf("failed to write the hash for %q. %w", path, err)
-			}
-		}
-
-		count++
-		return nil
-	})
-
-	if err != nil {
-		if progress != nil {
-			_ = progress.Exit()
-		}
-		return err
-	}
-
-	return nil
+	return fmt.Sprintf("%s.tmp-%s", path, hex.EncodeToString(buf[:])), nil
 }
 
 func dryRun(cfg Config) error {
@@ -283,9 +254,20 @@ func dryRun(cfg Config) error {
 	w.FileExcluder = cfg.FileExcluder
 	w.DirExcluder = cfg.DirExcluder
 
+	skipped := 0
+
 	fn := func(rcvPath string, d fs.DirEntry, rcvErr error) error {
 		if rcvErr != nil {
-			return rcvErr
+			// d is nil when the root itself could not be read
+			if cfg.Strict || (d == nil) {
+				return rcvErr
+			}
+			skipped++
+			cfg.Errorln(fmt.Sprintf("skipping %q. %v", rcvPath, rcvErr))
+			if (d != nil) && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 
 		relPath, err := filepath.Rel(cfg.Root, rcvPath)
@@ -300,6 +282,10 @@ func dryRun(cfg Config) error {
 
 	if err := w.Walk(cfg.Root, fn); err != nil {
 		return fmt.Errorf("failed to scan %q. %w", cfg.Root, err)
+	}
+
+	if skipped > 0 {
+		return fmt.Errorf("%w: skipped %d path(s) that could not be read", config.ErrPartial, skipped)
 	}
 
 	return nil

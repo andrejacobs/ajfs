@@ -113,7 +113,9 @@ func TestScanWithHashingErrorsShouldBeAbleToContinue(t *testing.T) {
 	cfg.Stderr = &errOutput
 
 	err := Run(cfg)
-	require.NoError(t, err)
+	// Completed, but with files that could not be hashed
+	require.ErrorIs(t, err, config.ErrPartial)
+	require.ErrorContains(t, err, "failed to calculate the hash for 2 file(s)")
 
 	require.Contains(t, errOutput.String(), expErrMsg)
 
@@ -168,4 +170,58 @@ func initialConfig() Config {
 		Root: "../../testdata/scan",
 	}
 	return cfg
+}
+
+// Regression test: pressing Ctrl+C after the scan finished but before hashing
+// started used to panic ("not all the expected features were created").
+func TestScanInterruptedBeforeHashing(t *testing.T) {
+	cfg := initialConfig()
+	cfg.DbPath = filepath.Join(t.TempDir(), "unit-testing")
+	cfg.CalculateHashes = true
+	cfg.Algo = ajhash.AlgoSHA1
+	cfg.simulateInterruptAfterScan = true
+
+	var err error
+	require.NotPanics(t, func() {
+		err = Run(cfg)
+	})
+	require.ErrorIs(t, err, config.ErrPartial)
+
+	// The database is valid and every file still needs to be hashed
+	dbf, err := db.OpenDatabase(cfg.DbPath)
+	require.NoError(t, err)
+	require.NoError(t, dbf.VerifyChecksums())
+	count := 0
+	require.NoError(t, dbf.EntriesNeedHashing(func(idx int, pi path.Info) error {
+		count++
+		return nil
+	}))
+	require.NoError(t, dbf.Close())
+	assert.Equal(t, dbf.FileEntriesCount(), count)
+	assert.Positive(t, count)
+
+	// And resume can finish the job
+	require.NoError(t, resume.Run(resume.Config{CommonConfig: cfg.CommonConfig}))
+}
+
+// No temporary files may be left behind, not even when the scan fails.
+func TestScanLeavesNoTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	cfg := initialConfig()
+	cfg.DbPath = filepath.Join(dir, "unit-testing")
+	cfg.CalculateHashes = true
+	cfg.Algo = ajhash.AlgoSHA1
+	require.NoError(t, Run(cfg))
+
+	cfg.DbPath = filepath.Join(dir, "failed")
+	cfg.Root = filepath.Join(dir, "does-not-exist")
+	require.Error(t, Run(cfg))
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.Equal(t, []string{"unit-testing"}, names)
 }

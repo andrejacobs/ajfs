@@ -26,11 +26,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/andrejacobs/ajfs/internal/app/config"
 	"github.com/andrejacobs/ajfs/internal/app/scan"
 	"github.com/andrejacobs/ajfs/internal/db"
+	"github.com/andrejacobs/ajfs/internal/path"
 	"github.com/andrejacobs/ajfs/internal/testshared"
 	"github.com/andrejacobs/go-aj/ajhash"
 	"github.com/andrejacobs/go-aj/random"
@@ -261,4 +263,125 @@ func initialConfig() scan.Config {
 		Root: "../../testdata/scan",
 	}
 	return cfg
+}
+
+func dbPathsOf(t *testing.T, dbPath string) []string {
+	t.Helper()
+	dbf, err := db.OpenDatabase(dbPath)
+	require.NoError(t, err)
+	defer dbf.Close()
+
+	var result []string
+	require.NoError(t, dbf.ReadAllEntries(func(idx int, pi path.Info) error {
+		result = append(result, filepath.ToSlash(pi.Path))
+		return nil
+	}))
+	return result
+}
+
+// makeUnreadableDir creates root/a.txt, root/locked/secret.txt and root/z.txt
+// and removes all permissions from root/locked.
+func makeUnreadableDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("permissions can't be removed this way on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can read everything")
+	}
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "locked"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "locked", "secret.txt"), []byte("s"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "z.txt"), []byte("z"), 0o644))
+	require.NoError(t, os.Chmod(filepath.Join(root, "locked"), 0))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o755) })
+	return root
+}
+
+func TestScanSkipsUnreadableDirectories(t *testing.T) {
+	root := makeUnreadableDir(t)
+
+	var stderr bytes.Buffer
+	cfg := scan.Config{
+		CommonConfig: config.CommonConfig{
+			DbPath: filepath.Join(t.TempDir(), "unit-testing"),
+			Stdout: io.Discard,
+			Stderr: &stderr,
+		},
+		Root: root,
+	}
+
+	err := scan.Run(cfg)
+	require.ErrorIs(t, err, config.ErrPartial)
+	assert.ErrorContains(t, err, "skipped 1 path(s)")
+	assert.Contains(t, stderr.String(), "locked")
+
+	assert.ElementsMatch(t, []string{".", "a.txt", "locked", "z.txt"}, dbPathsOf(t, cfg.DbPath))
+}
+
+func TestScanStrictFailsOnUnreadableDirectories(t *testing.T) {
+	root := makeUnreadableDir(t)
+
+	cfg := scan.Config{
+		CommonConfig: config.CommonConfig{
+			DbPath: filepath.Join(t.TempDir(), "unit-testing"),
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+		},
+		Root:   root,
+		Strict: true,
+	}
+
+	err := scan.Run(cfg)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, config.ErrPartial)
+	assert.NoFileExists(t, cfg.DbPath)
+}
+
+// Regression test: the database being written used to be indexed when it was
+// inside of the root path (e.g. "ajfs scan ." with the default ./db.ajfs).
+func TestScanExcludesTheDatabaseItself(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644))
+
+	cfg := scan.Config{
+		CommonConfig: config.CommonConfig{
+			DbPath: filepath.Join(root, "db.ajfs"),
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+		},
+		Root:            root,
+		CalculateHashes: true,
+		Algo:            ajhash.AlgoSHA1,
+	}
+	require.NoError(t, scan.Run(cfg))
+	assert.ElementsMatch(t, []string{".", "a.txt"}, dbPathsOf(t, cfg.DbPath))
+
+	// Scanning again with --force must also not include the existing database
+	cfg.ForceOverride = true
+	require.NoError(t, scan.Run(cfg))
+	assert.ElementsMatch(t, []string{".", "a.txt"}, dbPathsOf(t, cfg.DbPath))
+}
+
+// --force used to delete the existing database before the new scan started.
+func TestScanForceKeepsExistingDatabaseWhenScanFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "unit-testing")
+	cfg := scan.Config{
+		CommonConfig: config.CommonConfig{
+			DbPath: dbPath,
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+		},
+		Root: "../../testdata/scan",
+	}
+	require.NoError(t, scan.Run(cfg))
+	before := dbPathsOf(t, dbPath)
+
+	cfg.ForceOverride = true
+	cfg.Root = filepath.Join(t.TempDir(), "does-not-exist")
+	require.Error(t, scan.Run(cfg))
+
+	assert.Equal(t, before, dbPathsOf(t, dbPath))
 }
