@@ -127,6 +127,16 @@ func Run(cfg Config) error {
 				return nil
 			}
 
+			// Only keep the hash when the file looks unchanged. Otherwise leave the
+			// zero hash in place so that resume will calculate it again.
+			newPi, err := newDbf.ReadEntryAtIndex(int(v.Index))
+			if err != nil {
+				return err
+			}
+			if !unchangedFile(&pi, &newPi) {
+				return nil
+			}
+
 			return newDbf.WriteHashEntry(int(v.Index), hash)
 		})
 		if err != nil {
@@ -149,4 +159,13 @@ func Run(cfg Config) error {
 
 	// Delete the back up
 	return os.Remove(backupDbPath)
+}
+
+// unchangedFile reports whether the new entry is still the same regular file
+// as the old entry, judging by its size and modification time. Permission
+// changes do not change the content and thus do not need rehashing.
+func unchangedFile(old *path.Info, new *path.Info) bool {
+	return new.IsFile() &&
+		(old.Size == new.Size) &&
+		old.ModTime.Equal(new.ModTime)
 }
