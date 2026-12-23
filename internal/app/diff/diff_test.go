@@ -31,10 +31,34 @@ import (
 	"github.com/andrejacobs/ajfs/internal/app/diff"
 	"github.com/andrejacobs/ajfs/internal/app/scan"
 	"github.com/andrejacobs/ajfs/internal/path"
+	"github.com/andrejacobs/ajfs/internal/testshared"
 	"github.com/andrejacobs/go-aj/ajhash"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// diffRoot is a copy of internal/testdata/diff with deterministic modification
+// times and permissions (see testshared.DiffFixtures).
+var diffRoot string
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	tmp, err := os.MkdirTemp("", "ajfs-diff-test-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(tmp)
+
+	diffRoot, err = testshared.DiffFixtures("../../testdata", tmp)
+	if err != nil {
+		panic(err)
+	}
+
+	return m.Run()
+}
 
 func TestDiffString(t *testing.T) {
 	testCases := []struct {
@@ -123,11 +147,6 @@ func TestDiffString(t *testing.T) {
 }
 
 func TestDiffCompare(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompare test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -138,7 +157,7 @@ func TestDiffCompare(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -147,7 +166,7 @@ func TestDiffCompare(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	lhs := make([]string, 0, 10)
@@ -220,7 +239,7 @@ func TestDiffCompareWithHashes(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root:            "../../testdata/diff/c",
+		Root:            filepath.Join(diffRoot, "c"),
 		CalculateHashes: true,
 		Algo:            ajhash.AlgoSHA1,
 	}
@@ -231,7 +250,7 @@ func TestDiffCompareWithHashes(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/d"
+	cfg.Root = filepath.Join(diffRoot, "d")
 	require.NoError(t, scan.Run(cfg))
 
 	changed := make([]string, 0, 10)
@@ -273,7 +292,7 @@ func TestDiffCompareSame(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -291,11 +310,6 @@ func TestDiffCompareSame(t *testing.T) {
 }
 
 func TestDiffCompareOrder(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping CompareDiffOrder test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -306,7 +320,7 @@ func TestDiffCompareOrder(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -315,7 +329,7 @@ func TestDiffCompareOrder(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	// We are testing that the order of diffs are always, LHS only, followed by RHS only, lastly followed by Changed.
@@ -584,11 +598,6 @@ func TestDiffFilterFlagsMask(t *testing.T) {
 }
 
 func TestDiffCompareIncludeFilter(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompareIncludeFilter test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -599,7 +608,7 @@ func TestDiffCompareIncludeFilter(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -608,7 +617,7 @@ func TestDiffCompareIncludeFilter(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	testCases := []struct {
@@ -723,11 +732,6 @@ func TestDiffCompareIncludeFilter(t *testing.T) {
 }
 
 func TestDiffCompareExcludeFilter(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompareExcludeFilter test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -738,7 +742,7 @@ func TestDiffCompareExcludeFilter(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -747,7 +751,7 @@ func TestDiffCompareExcludeFilter(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	testCases := []struct {
@@ -925,7 +929,7 @@ func TestDiffCompareIncludeFilterWithHashes(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root:            "../../testdata/diff/c",
+		Root:            filepath.Join(diffRoot, "c"),
 		CalculateHashes: true,
 		Algo:            ajhash.AlgoSHA1,
 	}
@@ -936,7 +940,7 @@ func TestDiffCompareIncludeFilterWithHashes(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/d"
+	cfg.Root = filepath.Join(diffRoot, "d")
 	require.NoError(t, scan.Run(cfg))
 
 	changed := make([]string, 0, 10)
@@ -974,7 +978,7 @@ func TestDiffCompareExcludeFilterWithHashes(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root:            "../../testdata/diff/c",
+		Root:            filepath.Join(diffRoot, "c"),
 		CalculateHashes: true,
 		Algo:            ajhash.AlgoSHA1,
 	}
@@ -985,7 +989,7 @@ func TestDiffCompareExcludeFilterWithHashes(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/d"
+	cfg.Root = filepath.Join(diffRoot, "d")
 	require.NoError(t, scan.Run(cfg))
 
 	changed := make([]string, 0, 10)
@@ -1007,11 +1011,6 @@ func TestDiffCompareExcludeFilterWithHashes(t *testing.T) {
 }
 
 func TestDiffCompareIncludeAndExcludeFilter(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompareIncludeAndExcludeFilter test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -1022,7 +1021,7 @@ func TestDiffCompareIncludeAndExcludeFilter(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -1031,7 +1030,7 @@ func TestDiffCompareIncludeAndExcludeFilter(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	testCases := []struct {
@@ -1080,11 +1079,6 @@ func TestDiffCompareIncludeAndExcludeFilter(t *testing.T) {
 // Stats tests
 
 func TestDiffStats(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompareIncludeFilter test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -1095,7 +1089,7 @@ func TestDiffStats(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(cfg))
 
@@ -1104,7 +1098,7 @@ func TestDiffStats(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	cfg.DbPath = rhsPath
-	cfg.Root = "../../testdata/diff/b"
+	cfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(cfg))
 
 	testCases := []struct {
@@ -1125,7 +1119,7 @@ func TestDiffStats(t *testing.T) {
 				Files:          9,
 				Dirs:           6,
 				ModeChanged:    1,
-				SizeChanged:    2,
+				SizeChanged:    1, // directory sizes are not compared
 				ModTimeChanged: 2,
 			},
 		},
@@ -1158,7 +1152,7 @@ func TestDiffStats(t *testing.T) {
 				Files:          3,
 				Dirs:           1,
 				ModeChanged:    1,
-				SizeChanged:    2,
+				SizeChanged:    1, // directory sizes are not compared
 				ModTimeChanged: 2,
 			},
 		},
@@ -1208,11 +1202,6 @@ func TestDiffStats(t *testing.T) {
 // Run tests
 
 func TestRunTwoDirs(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompare test")
-		return
-	}
-
 	lhs := make([]string, 0, 10)
 	rhs := make([]string, 0, 10)
 	changed := make([]string, 0, 10)
@@ -1242,8 +1231,8 @@ func TestRunTwoDirs(t *testing.T) {
 			Stdout: io.Discard,
 			Stderr: io.Discard,
 		},
-		LhsPath: "../../testdata/diff/a",
-		RhsPath: "../../testdata/diff/b",
+		LhsPath: filepath.Join(diffRoot, "a"),
+		RhsPath: filepath.Join(diffRoot, "b"),
 		Fn:      fn,
 	}
 
@@ -1285,11 +1274,6 @@ func TestRunTwoDirs(t *testing.T) {
 }
 
 func TestRunTwoDatabases(t *testing.T) {
-	if os.Getenv("SKIP_TEST") == "1" {
-		t.Skip("Skipping DiffCompare test")
-		return
-	}
-
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
 	defer os.Remove(lhsPath)
@@ -1300,7 +1284,7 @@ func TestRunTwoDatabases(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(scanCfg))
 
@@ -1309,7 +1293,7 @@ func TestRunTwoDatabases(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	scanCfg.DbPath = rhsPath
-	scanCfg.Root = "../../testdata/diff/b"
+	scanCfg.Root = filepath.Join(diffRoot, "b")
 	require.NoError(t, scan.Run(scanCfg))
 
 	lhs := make([]string, 0, 10)
@@ -1394,7 +1378,7 @@ func TestRunSingleDatabases(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(scanCfg))
 
@@ -1433,7 +1417,7 @@ func TestSkipAll(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root: "../../testdata/diff/a",
+		Root: filepath.Join(diffRoot, "a"),
 	}
 	require.NoError(t, scan.Run(scanCfg))
 
@@ -1469,7 +1453,7 @@ func TestRunTwoDatabasesWithDifferentHashAlgos(t *testing.T) {
 			Stderr: io.Discard,
 			DbPath: lhsPath,
 		},
-		Root:            "../../testdata/diff/a",
+		Root:            filepath.Join(diffRoot, "a"),
 		CalculateHashes: true,
 		Algo:            ajhash.AlgoSHA1,
 	}
@@ -1480,7 +1464,7 @@ func TestRunTwoDatabasesWithDifferentHashAlgos(t *testing.T) {
 	defer os.Remove(rhsPath)
 
 	scanCfg.DbPath = rhsPath
-	scanCfg.Root = "../../testdata/diff/b"
+	scanCfg.Root = filepath.Join(diffRoot, "b")
 	scanCfg.Algo = ajhash.AlgoSHA256
 	require.NoError(t, scan.Run(scanCfg))
 

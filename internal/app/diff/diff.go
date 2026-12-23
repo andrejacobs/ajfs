@@ -436,6 +436,11 @@ func Compare(lhsPath string, rhsPath string,
 
 	var compFn = fn
 
+	// A FilterNoOp filter matches nothing, so leaving it in would cause an
+	// include list of only no-ops to drop every difference.
+	includeFilters = withoutNoOps(includeFilters)
+	excludeFilters = withoutNoOps(excludeFilters)
+
 	hasIncludeFilters := len(includeFilters) > 0
 	hasExcludeFilters := len(excludeFilters) > 0
 
@@ -550,19 +555,23 @@ func CompareDatabases(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, 
 
 	// What exists in both
 	both := collection.MapIntersection(lhsMap, rhsMap)
-	for k := range both {
-		lv := lhsMap[k]
-		rv := rhsMap[k]
+	// Report the changes in a stable order (sorted by path) just like the LHS and RHS only entries.
+	sortedBoth := collection.MapSortedByValueFunc(both, lessFn)
+	for _, kv := range sortedBoth {
+		lv := kv.Value
+		rv := rhsMap[kv.Key]
 
 		// Check what has changed
 		var changed ChangedFlags
 		if lv.Mode != rv.Mode {
 			changed |= ChangedMode
 		}
-		if lv.Size != rv.Size {
+		// The size of a directory is file system specific (e.g. 4096 on ext4 vs
+		// entry count based on APFS) and thus only noise when comparing.
+		if !lv.IsDir() && (lv.Size != rv.Size) {
 			changed |= ChangedSize
 		}
-		if lv.ModTime != rv.ModTime {
+		if !lv.ModTime.Equal(rv.ModTime) {
 			changed |= ChangedModTime
 		}
 
@@ -715,4 +724,15 @@ func (ds *DiffStats) Compare(d Diff) error {
 	}
 
 	return ds.Fn(d)
+}
+
+// withoutNoOps returns the filters that are not FilterNoOp.
+func withoutNoOps(filters []FilterFlags) []FilterFlags {
+	result := make([]FilterFlags, 0, len(filters))
+	for _, f := range filters {
+		if f != FilterNoOp {
+			result = append(result, f)
+		}
+	}
+	return result
 }

@@ -103,7 +103,7 @@ release: guard-GITHUB_TOKEN guard-GH_PAT_HOMEBREW
 .PHONY: test
 test:
 	@echo "Running unit-tests"
-	@@SKIP_TEST=1 go test -count=1 -race ./...
+	@go test -count=1 -race ./...
 
 # Run unit-testing with race detector and code coverage report
 .PHONY: test-cover

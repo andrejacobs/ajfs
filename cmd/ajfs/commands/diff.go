@@ -62,7 +62,7 @@ Differences are displayed in the following format:
 
    * f or d: to denote a file or directory.
    * m: type and or permissions has changed.
-   * s: size has changed.
+   * s: size has changed (files only, directory sizes are file system specific and not compared).
    * l: last modification date has changed.
    * x: file signature hash has changed.
    * ~: this property has not changed.
@@ -104,8 +104,8 @@ in the output.`,
   # only show differences where the last modification time has not been changed
   ajfs diff --exclude=l /path/to/lhs /path/to/rhs
 
-  # ignore differences where a directory's size or a file's mode has changed (e.g. copying files from a Mac to a NAS)
-  ajfs diff -e=ds -e=fm /path/to/lhs /path/to/rhs
+  # ignore differences where a directory's last modification time or a file's mode has changed (e.g. copying files from a Mac to a NAS)
+  ajfs diff -e=dl -e=fm /path/to/lhs /path/to/rhs
 
   # only show differences for files on LHS or RHS and exclude if the size or last modification time has been changed
   ajfs diff -i=f- -i=f+ -e=s -e=l /path/to/lhs /path/to/rhs`,
