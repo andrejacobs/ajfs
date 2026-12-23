@@ -65,12 +65,12 @@ func Run(cfg Config) error {
 	}
 	if !lhsExists {
 		cfg.VerbosePrintln(fmt.Sprintf("Creating temporary database for LHS: %q", cfg.LhsPath))
-		dbPath, err := makeTempDatabase(cfg, cfg.LhsPath)
+		dbPath, cleanup, err := makeTempDatabase(cfg, cfg.LhsPath)
 		if err != nil {
 			return fmt.Errorf("failed to create temporary database for left hand side. %w", err)
 		}
 		cfg.LhsPath = dbPath
-		defer os.Remove(dbPath)
+		defer cleanup()
 	}
 
 	if cfg.RhsPath == "" {
@@ -88,12 +88,12 @@ func Run(cfg Config) error {
 	}
 	if !rhsExists {
 		cfg.VerbosePrintln(fmt.Sprintf("Creating temporary database for RHS: %q", cfg.RhsPath))
-		dbPath, err := makeTempDatabase(cfg, cfg.RhsPath)
+		dbPath, cleanup, err := makeTempDatabase(cfg, cfg.RhsPath)
 		if err != nil {
 			return fmt.Errorf("failed to create temporary database for right hand side. %w", err)
 		}
 		cfg.RhsPath = dbPath
-		defer os.Remove(dbPath)
+		defer cleanup()
 	}
 
 	if cfg.IncludeFilters == nil {
@@ -647,22 +647,30 @@ func compareWithHashes(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool,
 
 // Create a temporary database by scanning the path.
 // Returns the path of the temporary database.
-func makeTempDatabase(cfg Config, path string) (string, error) {
-	dbPath := filepath.Join(os.TempDir(), filepath.Base(path)+".ajfs")
+func makeTempDatabase(cfg Config, path string) (string, func(), error) {
+	// Each temporary database gets its own directory. Using only the base name
+	// of the path caused /a/photos and /b/photos to share (and overwrite) the
+	// same database and thus to always compare equal.
+	dir, err := os.MkdirTemp("", "ajfs-diff-*")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+
+	dbPath := filepath.Join(dir, filepath.Base(path)+".ajfs")
 
 	scanCfg := scan.Config{
 		CommonConfig: cfg.CommonConfig,
 		Root:         path,
 	}
 	scanCfg.DbPath = dbPath
-	scanCfg.ForceOverride = true
 
-	err := scan.Run(scanCfg)
-	if err != nil {
-		return "", err
+	if err := scan.Run(scanCfg); err != nil {
+		cleanup()
+		return "", nil, err
 	}
 
-	return dbPath, nil
+	return dbPath, cleanup, nil
 }
 
 //-----------------------------------------------------------------------------

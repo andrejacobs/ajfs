@@ -164,8 +164,8 @@ func Run(cfg Config) error {
 // unchangedFile reports whether the new entry is still the same regular file
 // as the old entry, judging by its size and modification time. Permission
 // changes do not change the content and thus do not need rehashing.
-func unchangedFile(old *path.Info, new *path.Info) bool {
-	return new.IsFile() &&
-		(old.Size == new.Size) &&
-		old.ModTime.Equal(new.ModTime)
+func unchangedFile(oldPi *path.Info, newPi *path.Info) bool {
+	return newPi.IsFile() &&
+		(oldPi.Size == newPi.Size) &&
+		oldPi.ModTime.Equal(newPi.ModTime)
 }

@@ -1273,6 +1273,36 @@ func TestRunTwoDirs(t *testing.T) {
 	assert.Equal(t, expectedChanged, changed)
 }
 
+// Regression test: two directories with the same base name used to share the
+// same temporary database and thus always compared equal.
+func TestRunTwoDirsWithSameBaseName(t *testing.T) {
+	lhsDir := filepath.Join(t.TempDir(), "photos")
+	rhsDir := filepath.Join(t.TempDir(), "photos")
+	require.NoError(t, os.MkdirAll(lhsDir, 0o755))
+	require.NoError(t, os.MkdirAll(rhsDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(lhsDir, "lhs.txt"), []byte("lhs"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(rhsDir, "rhs.txt"), []byte("rhs"), 0o644))
+
+	var diffs []string
+	cfg := diff.Config{
+		CommonConfig: config.CommonConfig{
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+		},
+		LhsPath: lhsDir,
+		RhsPath: rhsDir,
+		Fn: func(d diff.Diff) error {
+			if d.Type == diff.TypeLeftOnly || d.Type == diff.TypeRightOnly {
+				diffs = append(diffs, d.String())
+			}
+			return nil
+		},
+	}
+	require.NoError(t, diff.Run(cfg))
+
+	assert.Equal(t, []string{"f---- lhs.txt", "f++++ rhs.txt"}, diffs)
+}
+
 func TestRunTwoDatabases(t *testing.T) {
 	lhsPath := filepath.Join(t.TempDir(), "unit-testing-lhs")
 	_ = os.Remove(lhsPath)
