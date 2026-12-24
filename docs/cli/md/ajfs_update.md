@@ -40,6 +40,7 @@ ajfs update [flags]
   -i, --include stringArray   Include path regex filter
   -k, --keep-copy string      Path to where to keep a copy of the existing database before the update.
   -p, --progress              Display progress information.
+      --strict                Fail on the first file or directory that can't be read, instead of skipping it.
 ```
 
 ### Options inherited from parent commands

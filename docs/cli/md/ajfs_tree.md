@@ -1,6 +1,6 @@
 ## ajfs tree
 
-Display the file hiearchy tree.
+Display the file hierarchy tree.
 
 ### Synopsis
 

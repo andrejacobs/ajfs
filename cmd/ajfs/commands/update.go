@@ -48,10 +48,10 @@ and if any error occurred then the database will be restored.
   # update the specific database and show a progress bar
   ajfs update --progress /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		filterCfg, err := parseFilterConfig()
 		if err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
 		commonConfig.Progress = showProgress
@@ -60,12 +60,15 @@ and if any error occurred then the database will be restored.
 			CommonConfig: commonConfig,
 			FilterConfig: *filterCfg,
 			KeepCopyPath: keepCopyPath,
+			Strict:       updateStrict,
 		}
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := update.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 
@@ -74,10 +77,12 @@ func init() {
 
 	updateCmd.Flags().BoolVarP(&showProgress, "progress", "p", false, "Display progress information.")
 	updateCmd.Flags().StringVarP(&keepCopyPath, "keep-copy", "k", "", "Path to where to keep a copy of the existing database before the update.")
+	updateCmd.Flags().BoolVar(&updateStrict, "strict", false, "Fail on the first file or directory that can't be read, instead of skipping it.")
 
 	addPathFilteringFlags(updateCmd)
 }
 
 var (
 	keepCopyPath string
+	updateStrict bool
 )

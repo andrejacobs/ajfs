@@ -114,7 +114,7 @@ in the output.`,
   # compare a snapshot taken on a Mac with one taken on a NAS (FAT/exFAT/SMB time resolution and Unicode file names)
   ajfs diff --mtime-tolerance=2s --unicode-nfc mac.ajfs nas.ajfs`,
 	Args: cobra.MaximumNArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := diff.Config{
 			CommonConfig: commonConfig,
 			Options: diff.Options{
@@ -147,15 +147,24 @@ in the output.`,
 		var err error
 		cfg.IncludeFilters, err = diff.ParseFilterFlagsArray(includeFilters)
 		if err != nil {
-			exitOnError(err, 1)
+			return diffFailed(err)
 		}
 		cfg.ExcludeFilters, err = diff.ParseFilterFlagsArray(excludeFilters)
 		if err != nil {
-			exitOnError(err, 1)
+			return diffFailed(err)
+		}
+
+		foundDifferences := false
+		printFn := cfg.Fn
+		cfg.Fn = func(d diff.Diff) error {
+			if d.Type != diff.TypeNothing {
+				foundDifferences = true
+			}
+			return printFn(d)
 		}
 
 		if err := diff.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return diffFailed(err)
 		}
 
 		if showStats || showOnlyStats {
@@ -173,6 +182,12 @@ in the output.`,
 			fmt.Printf("Last modification time changed: %d\n", stats.ModTimeChanged)
 			fmt.Printf("File signature hash changed:    %d\n", stats.HashChanged)
 		}
+
+		if diffExitCode && foundDifferences {
+			return &ExitCodeError{Code: 1}
+		}
+
+		return nil
 	},
 }
 
@@ -185,6 +200,8 @@ func init() {
 	diffCmd.Flags().BoolVarP(&showOnlyStats, "only-stats", "o", false, "Display only statistics")
 	diffCmd.Flags().DurationVar(&diffMtimeTolerance, "mtime-tolerance", 0,
 		"Ignore last modification time differences up to this duration (e.g. 2s for FAT, 10ms for exFAT)")
+	diffCmd.Flags().BoolVar(&diffExitCode, "exit-code", false,
+		"Exit with 1 when differences were found, 0 when there were none and 2 on errors (like diff(1)).")
 	diffCmd.Flags().BoolVar(&diffUnicodeNFC, "unicode-nfc", false,
 		"Compare paths after Unicode NFC normalisation (e.g. macOS vs Linux/NAS file names with accents)")
 }
@@ -197,7 +214,17 @@ var (
 
 	diffMtimeTolerance time.Duration
 	diffUnicodeNFC     bool
+	diffExitCode       bool
 )
+
+// diffFailed returns err, or with --exit-code an error that exits with 2 since
+// (like diff(1)) 1 means that differences were found.
+func diffFailed(err error) error {
+	if diffExitCode {
+		return &ExitCodeError{Code: 2, Err: err}
+	}
+	return err
+}
 
 func printDiff(d diff.Diff) error {
 	if d.Type == diff.TypeNothing {

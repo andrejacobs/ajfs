@@ -38,7 +38,7 @@ This is just a convenient way for running: ajfs fix --dry-run
   # using a specific database
   ajfs check /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := fix.Config{
 			CommonConfig: commonConfig,
 			DryRun:       true,
@@ -46,8 +46,10 @@ This is just a convenient way for running: ajfs fix --dry-run
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := fix.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

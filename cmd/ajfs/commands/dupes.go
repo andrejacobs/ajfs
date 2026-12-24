@@ -92,7 +92,7 @@ For example: We have 2 copies of the Day1 directory.
   # display duplicate subtrees in the tree format
   ajfs dupes --dirs --tree /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := dupes.Config{
 			CommonConfig: commonConfig,
 			Subtrees:     dupesDirs,
@@ -101,9 +101,10 @@ For example: We have 2 copies of the Day1 directory.
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := dupes.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
+		return nil
 	},
 }
 

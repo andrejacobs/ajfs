@@ -41,6 +41,8 @@ type Config struct {
 	config.FilterConfig
 
 	KeepCopyPath string // Path to where a copy of the existing database should be kept
+
+	Strict bool // Fail on the first path that can't be read, instead of skipping it.
 }
 
 // Process the ajfs update command.
@@ -96,6 +98,7 @@ func Run(cfg Config) error {
 		FilterConfig: cfg.FilterConfig,
 		Root:         oldDbf.RootPath(),
 		InitOnly:     true,
+		Strict:       cfg.Strict,
 	}
 
 	if oldDbf.Features().HasHashTable() {

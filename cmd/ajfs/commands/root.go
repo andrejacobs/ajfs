@@ -22,8 +22,10 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/andrejacobs/ajfs/internal/app/config"
@@ -47,16 +49,70 @@ Which can then be used in an offline and independent way to do the following:
 * Search for entries that match certain criteria.
 * List or export the entries to CSV, JSON or Hashdeep.
 * Display the entries as a tree.
+
+Exit codes:
+  0  Success.
+  1  An error occurred.
+  2  Completed, but some files or directories could not be processed (for
+     example unreadable paths that were skipped while scanning, or files
+     that could not be hashed). The database is valid; use "ajfs resume"
+     to retry the missing file signature hashes.
 `,
 }
 
 // Main entry point for ajfs CLI.
 func Execute() {
+	os.Exit(run())
+}
+
+// run executes the root command and returns the process exit code.
+//
+//	0 = success
+//	1 = error (config.ExitCodeError)
+//	2 = completed, but some items could not be processed, e.g. unreadable
+//	    files (config.ExitCodePartial)
+//
+// Commands may also return an *ExitCodeError to request a specific exit code,
+// e.g. diff --exit-code.
+func run() int {
+	setupCommands()
+
 	err := rootCmd.Execute()
-	if err != nil {
-		fmt.Fprintf(os.Stdout, "%v\n", err)
-		os.Exit(1)
+	if err == nil {
+		return 0
 	}
+
+	var exitErr *ExitCodeError
+	if errors.As(err, &exitErr) {
+		if exitErr.Err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR: %v\n", exitErr.Err)
+		}
+		return exitErr.Code
+	}
+
+	fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+
+	if errors.Is(err, config.ErrPartial) {
+		return config.ExitCodePartial
+	}
+	return config.ExitCodeError
+}
+
+// ExitCodeError makes the CLI exit with Code. Err is printed when it is not nil.
+type ExitCodeError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitCodeError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return fmt.Sprintf("exit code %d", e.Code)
+}
+
+func (e *ExitCodeError) Unwrap() error {
+	return e.Err
 }
 
 // Init cobra.
@@ -70,7 +126,14 @@ func init() {
 	// Persistent flags that are available to every subcommand
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Display verbose information.")
 
-	customHelp()
+	// Errors are printed by run() (to stderr) and a usage dump on every
+	// runtime error is just noise. Usage is still shown for flag errors.
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
+	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		cmd.PrintErrln(cmd.UsageString())
+		return err
+	})
 }
 
 // Run before any commands are run.
@@ -92,10 +155,6 @@ func cleanupApplication() {
 }
 
 // Log error message to STDERR and exit the program with the specified exit code.
-func exitOnError(err error, code int) {
-	fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-	os.Exit(code)
-}
 
 // Database path from the args.
 func dbPathFromArgs(args []string) string {
@@ -107,59 +166,70 @@ func dbPathFromArgs(args []string) string {
 
 // Root cobra command.
 func RootCmd() *cobra.Command {
+	setupCommands()
 	return rootCmd
 }
 
-func customHelp() {
-	defHelpFn := rootCmd.HelpFunc()
+// The help output groups the commands, in this order.
+var commandGroups = []struct {
+	ID       string
+	Title    string
+	Commands []string
+}{
+	{
+		ID:       "creation",
+		Title:    "Creation commands:",
+		Commands: []string{"scan", "resume", "update", "fix"},
+	},
+	{
+		ID:       "information",
+		Title:    "Information commands:",
+		Commands: []string{"info", "check", "list", "export", "tree", "search"},
+	},
+	{
+		ID:       "comparison",
+		Title:    "Comparison commands:",
+		Commands: []string{"diff", "tosync", "dupes"},
+	},
+}
 
-	groups := []struct {
-		Title    string
-		Commands []string
-	}{
-		{
-			Title:    "Creation commands",
-			Commands: []string{"scan", "resume", "update", "fix"},
-		},
-		{
-			Title:    "Information commands",
-			Commands: []string{"info", "check", "list", "export", "tree", "search"},
-		},
-		{
-			Title:    "Comparison commands",
-			Commands: []string{"diff", "tosync", "dupes"},
-		},
-	}
+var setupOnce sync.Once
 
-	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+// setupCommands assigns the subcommands to their help groups (using cobra's
+// built-in command groups) and orders them as listed in commandGroups.
+func setupCommands() {
+	setupOnce.Do(func() {
+		cobra.EnableCommandSorting = false
 
-		if cmd != rootCmd {
-			// Use the default help function for sub commands
-			defHelpFn(cmd, args)
-			return
+		byName := make(map[string]*cobra.Command)
+		for _, c := range rootCmd.Commands() {
+			byName[c.Name()] = c
 		}
 
-		fmt.Println(cmd.Long)
-		fmt.Printf("Usage:\n  %s [command]\n\n", cmd.UseLine())
-
-		fmt.Println("Available commands:")
-		cmds := cmd.Commands()
-		cmdMap := make(map[string]*cobra.Command)
-		for _, c := range cmds {
-			cmdMap[c.Name()] = c
-		}
-
-		for _, group := range groups {
-			fmt.Printf("  %s:\n", group.Title)
-			for _, name := range group.Commands {
-				if c, ok := cmdMap[name]; ok {
-					fmt.Printf("    %-12s %s\n", c.Name(), c.Short)
+		ordered := make([]*cobra.Command, 0, len(byName))
+		for _, g := range commandGroups {
+			rootCmd.AddGroup(&cobra.Group{ID: g.ID, Title: g.Title})
+			for _, name := range g.Commands {
+				c, ok := byName[name]
+				if !ok {
+					panic(fmt.Sprintf("command %q is listed in a help group but does not exist", name))
 				}
+				c.GroupID = g.ID
+				ordered = append(ordered, c)
+				delete(byName, name)
 			}
-			fmt.Println()
 		}
 
-		fmt.Println("Use \"ajfs [command] --help\" for more information about a command.")
+		if len(byName) > 0 {
+			names := make([]string, 0, len(byName))
+			for name := range byName {
+				names = append(names, name)
+			}
+			panic(fmt.Sprintf("commands %v are not listed in a help group", names))
+		}
+
+		rootCmd.RemoveCommand(ordered...)
+		rootCmd.AddCommand(ordered...)
 	})
 }
 

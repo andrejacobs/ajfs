@@ -65,7 +65,7 @@ Criteria include:
   ajfs search --after 1999-03-24
 `,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := search.Config{
 			CommonConfig:     commonConfig,
 			DisplayFullPaths: searchDisplayFullPaths,
@@ -74,13 +74,14 @@ Criteria include:
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := buildSearchExpression(&cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
 		if err := search.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
+		return nil
 	},
 }
 

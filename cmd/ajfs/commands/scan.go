@@ -99,10 +99,10 @@ See https://pkg.go.dev/regexp/syntax for the syntax.`,
   # create a new database and exclude all directories that contain the word "temp"
   ajfs scan -e "d:temp" /path/to/be/scanned`,
 	Args: cobra.RangeArgs(1, 2),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		filterCfg, err := parseFilterConfig()
 		if err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
 		commonConfig.Progress = showProgress
@@ -112,6 +112,7 @@ See https://pkg.go.dev/regexp/syntax for the syntax.`,
 			FilterConfig:  *filterCfg,
 			ForceOverride: scanForceOverride,
 			DryRun:        scanDryRun,
+			Strict:        scanStrict,
 		}
 
 		switch len(args) {
@@ -128,7 +129,7 @@ See https://pkg.go.dev/regexp/syntax for the syntax.`,
 		if scanCalculateHashes {
 			algo, err := algoFromFlag(scanHashAlgo)
 			if err != nil {
-				exitOnError(err, 1)
+				return err
 			}
 
 			cfg.CalculateHashes = true
@@ -136,8 +137,10 @@ See https://pkg.go.dev/regexp/syntax for the syntax.`,
 		}
 
 		if err := scan.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 
@@ -149,6 +152,7 @@ func init() {
 	scanCmd.Flags().BoolVar(&scanDryRun, "dry-run", false, "Only display files and directories that would be stored in the database.")
 	scanCmd.Flags().StringVarP(&scanHashAlgo, "algo", "a", "sha256", "Hashing algorithm to use. Valid values are 'sha1', 'sha256' and 'sha512'.")
 	scanCmd.Flags().BoolVarP(&showProgress, "progress", "p", false, "Display progress information.")
+	scanCmd.Flags().BoolVar(&scanStrict, "strict", false, "Fail on the first file or directory that can't be read, instead of skipping it.")
 
 	addPathFilteringFlags(scanCmd)
 }
@@ -158,6 +162,7 @@ var (
 	scanCalculateHashes bool
 	scanHashAlgo        string
 	scanDryRun          bool
+	scanStrict          bool
 )
 
 // Determine the hashing algorithm to use based on the flag that was passed.

@@ -37,16 +37,17 @@ Info will also validate the integrity of the database.`,
   # using a specific database
   ajfs info /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := info.Config{
 			CommonConfig: commonConfig,
 		}
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := info.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
 
+		return nil
 	},
 }
 

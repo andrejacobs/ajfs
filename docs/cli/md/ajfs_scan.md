@@ -90,6 +90,7 @@ ajfs scan [flags]
   -h, --help                  help for scan
   -i, --include stringArray   Include path regex filter
   -p, --progress              Display progress information.
+      --strict                Fail on the first file or directory that can't be read, instead of skipping it.
 ```
 
 ### Options inherited from parent commands
