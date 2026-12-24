@@ -2,7 +2,6 @@
 
 - [] Need to spin up a VM for each of the Linuxes and test the install and app works.
 
-- [] Fix the flaky unit tests!
 - [] Write a "system" test for each of the commands.
 - [] Could do with more testing on failure paths
 
@@ -12,6 +11,7 @@
 
 ### Done
 
+- [x] Fix the flaky unit tests! (the diff tests depended on the checkout's modification times)
 - [x] Remove the replace for local go mod repo.
 - [x] Info needs to display info about the hash table.
 - [x] Scan needs to output some verbose info.
