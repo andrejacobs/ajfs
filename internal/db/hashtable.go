@@ -521,6 +521,11 @@ func (dbf *DatabaseFile) BuildIdToHashMap() (IdToHashMap, error) {
 type HashStrToIndexMap map[string]int
 
 // Build a map from a hash encoded string to the path entry index.
+//
+// NOTE: When several files have the same content (duplicates) only one of
+// their indices is kept, so the map answers "is there a file with this
+// content" but not "which files have this content". Use FindDuplicates for
+// the latter.
 func (dbf *DatabaseFile) BuildHashStrToIndexMap() (HashStrToIndexMap, error) {
 	result := make(HashStrToIndexMap, dbf.EntriesCount())
 

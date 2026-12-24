@@ -52,18 +52,17 @@ func FixDatabase(out io.Writer, dbPath string, dryRun bool, bakPath string) erro
 	if err != nil {
 		return fmt.Errorf("failed to open the ajfs database file. path: %q. %w", dbPath, err)
 	}
+	defer func() {
+		// Close the file when returning early because of an error
+		if dbf.file != nil {
+			_ = dbf.file.Close()
+		}
+	}()
 
 	// > readHeadersAndVerify ---------------------------------------
 
-	// Check the signature and version
-	if err := dbf.prefixHeader.read(dbf.file); err != nil {
-		return fmt.Errorf("error reading the ajfs prefix header. path: %q. %w", dbf.path, err)
-	}
-	if dbf.prefixHeader.Signature != signature {
-		return fmt.Errorf("not a valid ajfs file (invalid signature %q, expected %q). path: %q", dbf.prefixHeader.Signature, signature, dbf.path)
-	}
-	if dbf.prefixHeader.Version > currentVersion {
-		return fmt.Errorf("not a supported ajfs file (invalid version %d, expected <= %d). path: %q", dbf.prefixHeader.Version, currentVersion, dbf.path)
+	if err := dbf.readPrefixHeader(); err != nil {
+		return err
 	}
 
 	fmt.Fprintf(out, "Signature: %s\n", string(dbf.prefixHeader.Signature[:]))
@@ -291,6 +290,9 @@ func FixDatabase(out io.Writer, dbPath string, dryRun bool, bakPath string) erro
 		if err := header.read(dbf.file); err != nil {
 			return fmt.Errorf("failed to read the hash table header. %w", err)
 		}
+		if !validAlgo(header.Algo) {
+			return fmt.Errorf("database is corrupted. unsupported hashing algorithm %d in the hash table header", header.Algo)
+		}
 
 		fmt.Fprintf(out, "Hash algorithm: %s\n", header.Algo)
 
@@ -332,7 +334,9 @@ func FixDatabase(out io.Writer, dbPath string, dryRun bool, bakPath string) erro
 		fmt.Fprintln(out, "Hash table: No")
 	}
 
-	if err := dbf.file.Close(); err != nil {
+	err = dbf.file.Close()
+	dbf.file = nil
+	if err != nil {
 		return err
 	}
 

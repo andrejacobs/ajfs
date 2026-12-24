@@ -238,7 +238,9 @@ func resumeDatabase(path string) (*DatabaseFile, error) {
 	return dbf, nil
 }
 
-func (dbf *DatabaseFile) readHeadersAndVerify() error {
+// readPrefixHeader reads and checks the signature and version.
+// Shared with FixDatabase.
+func (dbf *DatabaseFile) readPrefixHeader() error {
 	// Check the signature and version
 	if err := dbf.prefixHeader.read(dbf.file); err != nil {
 		return fmt.Errorf("error reading the ajfs prefix header. path: %q. %w", dbf.path, err)
@@ -248,6 +250,13 @@ func (dbf *DatabaseFile) readHeadersAndVerify() error {
 	}
 	if dbf.prefixHeader.Version > currentVersion {
 		return fmt.Errorf("not a supported ajfs file (invalid version %d, expected <= %d). path: %q", dbf.prefixHeader.Version, currentVersion, dbf.path)
+	}
+	return nil
+}
+
+func (dbf *DatabaseFile) readHeadersAndVerify() error {
+	if err := dbf.readPrefixHeader(); err != nil {
+		return err
 	}
 
 	// Read the header
