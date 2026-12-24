@@ -119,7 +119,8 @@ func SetTreeModTime(root string, t time.Time) error {
 //
 // Expected differences between a and b:
 //   - both/6.txt has a different size
-//   - both/7.txt has different permissions (executable on b)
+//   - both/7.txt has different permissions (read-only on b, which unlike the
+//     executable bit also exists on Windows)
 //   - both/8.txt has a different modification time
 //
 // c and d only differ in the content of changed.txt (same size and time).
@@ -134,7 +135,7 @@ func DiffFixtures(testdataDir string, dir string) (string, error) {
 			return "", err
 		}
 	}
-	if err := os.Chmod(filepath.Join(root, "b/both/7.txt"), 0o755); err != nil {
+	if err := os.Chmod(filepath.Join(root, "b/both/7.txt"), 0o444); err != nil {
 		return "", err
 	}
 

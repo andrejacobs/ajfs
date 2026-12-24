@@ -23,7 +23,6 @@ package tree_test
 import (
 	"bytes"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -171,12 +170,16 @@ func listRecursive(n *tree.Node, result []string) []string {
 func makePaths(tr tree.Tree, p string) *tree.Node {
 	tr.Insert(path.Info{Path: ".", Mode: fs.ModeDir})
 
-	parts := strings.Split(p, string(filepath.Separator))
+	parts := strings.Split(p, "/") // stored paths always use '/'
 	count := len(parts)
 	build := ""
 	var result *tree.Node
 	for i, part := range parts {
-		build = filepath.Join(build, part)
+		if build == "" {
+			build = part
+		} else {
+			build += "/" + part
+		}
 		mode := fs.ModeDir
 		if i == count-1 {
 			mode = 0

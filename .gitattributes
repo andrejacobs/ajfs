@@ -1,0 +1,3 @@
+# Test fixtures are compared byte for byte (sizes, hashes). Without this, git
+# on Windows (core.autocrlf) checks out text files with CRLF line endings.
+internal/testdata/** -text

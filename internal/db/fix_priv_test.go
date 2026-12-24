@@ -73,7 +73,7 @@ func TestFixEmptyDatabase(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -122,7 +122,7 @@ func TestFixEmptyDatabaseWithHashes(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -158,7 +158,7 @@ func TestFixValidDatabase(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -192,7 +192,7 @@ func TestFixValidDatabaseWithHashes(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -495,4 +495,13 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	}
 
 	return nil
+}
+
+// testRootQuoted is how fix prints the root "/test" the test databases are
+// created with: made absolute (D:\\test on Windows) and quoted.
+func testRootQuoted(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("/test")
+	require.NoError(t, err)
+	return fmt.Sprintf("%q", root)
 }

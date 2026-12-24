@@ -35,6 +35,7 @@ import (
 	"github.com/andrejacobs/ajfs/internal/app/config"
 	"github.com/andrejacobs/ajfs/internal/app/hashing"
 	"github.com/andrejacobs/ajfs/internal/db"
+	ajpath "github.com/andrejacobs/ajfs/internal/path"
 	"github.com/andrejacobs/ajfs/internal/scanner"
 	"github.com/andrejacobs/go-aj/ajhash"
 	"github.com/andrejacobs/go-aj/file"
@@ -275,7 +276,8 @@ func dryRun(cfg Config) error {
 			return err
 		}
 
-		cfg.Println(relPath)
+		// Display the path the way it would be stored in the database
+		cfg.Println(ajpath.FromOS(relPath))
 
 		return nil
 	}

@@ -422,7 +422,7 @@ func TestExportFullPath(t *testing.T) {
 			exp.pi.Mode.String(),
 			exp.pi.ModTime.Format(time.RFC3339Nano),
 			fmt.Sprintf("%t", exp.pi.IsDir()),
-			filepath.Join("/test/", exp.pi.Path),
+			filepath.Join(testRoot(t), exp.pi.Path),
 		}))
 	}
 
@@ -539,4 +539,13 @@ func expectedDatabase(t *testing.T, dbPath string, hashes bool) []expectedEntry 
 			pi: p3,
 		},
 	}
+}
+
+// testRoot is the root path the test databases are created with ("/test/"),
+// made absolute the way CreateDatabase does it (D:\\test on Windows).
+func testRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("/test/")
+	require.NoError(t, err)
+	return root
 }

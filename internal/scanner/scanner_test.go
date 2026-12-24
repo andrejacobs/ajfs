@@ -93,6 +93,7 @@ func TestScanCancelled(t *testing.T) {
 	// Create new database
 	dbf, err := db.CreateDatabase(tempFile, dataDir, db.FeatureJustEntries)
 	require.NoError(t, err)
+	defer dbf.Close()
 
 	// Perform the scan
 	s := scanner.NewScanner()
