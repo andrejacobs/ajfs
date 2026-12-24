@@ -35,7 +35,9 @@ jobs:
                   version: v2.16.0
 
             - name: Checking for known vulnerabilities
-              run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+              # v1.7.0 is the last govulncheck that runs on Go 1.25 (v1.8.0+ needs 1.26).
+              # Move to @latest when ajfs moves to Go 1.26.
+              run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
             - name: Checking copyright and license is applied
               run: >-
