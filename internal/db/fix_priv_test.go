@@ -431,7 +431,8 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	}
 
 	// Dirs
-	for i := range 5 {
+	const dirCount = 5
+	for i := range dirCount {
 		dirPath := fmt.Sprintf("some/dir-%d", i)
 		p := path.Info{
 			Id:      path.IdFromPath(dirPath),
@@ -470,13 +471,18 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	if hashTable {
 		algo := ajhash.AlgoSHA1
 		if err := dbf.StartHashTable(algo); err != nil {
-			return nil
+			return err
 		}
 
 		for i := range expCount {
 			h := make([]byte, algo.Size())
-			random.SecureBytes(h)
-			dbf.WriteHashEntry(i, h)
+			if err := random.SecureBytes(h); err != nil {
+				return err
+			}
+			// The file entries come after the directories
+			if err := dbf.WriteHashEntry(dirCount+i, h); err != nil {
+				return err
+			}
 		}
 
 		if err := dbf.FinishHashTable(); err != nil {

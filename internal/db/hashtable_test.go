@@ -185,7 +185,7 @@ func TestWriteHashTable(t *testing.T) {
 
 			assert.Panics(t, func() {
 				buf := make([]byte, algo.Size()+1)
-				dbf.WriteHashEntry(1, buf)
+				_ = dbf.WriteHashEntry(1, buf)
 			})
 
 			assert.NoError(t, dbf.FinishHashTable())
@@ -299,7 +299,7 @@ func TestEntriesNeedHashing(t *testing.T) {
 	// Write p1's hash
 	h1 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h1))
-	dbf.WriteHashEntry(0, h1)
+	require.NoError(t, dbf.WriteHashEntry(0, h1))
 
 	// Check again
 	rcvIdx = make([]int, 0, 4)
@@ -318,7 +318,7 @@ func TestEntriesNeedHashing(t *testing.T) {
 	// Write p3's hash
 	h3 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h3))
-	dbf.WriteHashEntry(2, h3)
+	require.NoError(t, dbf.WriteHashEntry(2, h3))
 
 	// Check again
 	rcvIdx = make([]int, 0, 4)
@@ -404,13 +404,13 @@ func TestFindDuplicates(t *testing.T) {
 	// Hashes
 	h1 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h1))
-	dbf.WriteHashEntry(0, h1)
+	require.NoError(t, dbf.WriteHashEntry(0, h1))
 
 	h3 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h3))
-	dbf.WriteHashEntry(2, h3)
+	require.NoError(t, dbf.WriteHashEntry(2, h3))
 
-	dbf.WriteHashEntry(3, h1)
+	require.NoError(t, dbf.WriteHashEntry(3, h1))
 
 	assert.NoError(t, dbf.Close())
 
@@ -488,11 +488,11 @@ func TestReadAllEntriesWithHashes(t *testing.T) {
 	// Hashes
 	h1 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h1))
-	dbf.WriteHashEntry(0, h1)
+	require.NoError(t, dbf.WriteHashEntry(0, h1))
 
 	h3 := algo.Buffer()
 	require.NoError(t, random.SecureBytes(h3))
-	dbf.WriteHashEntry(2, h3)
+	require.NoError(t, dbf.WriteHashEntry(2, h3))
 
 	assert.NoError(t, dbf.Close())
 

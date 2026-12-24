@@ -60,7 +60,7 @@ func CopyTree(src string, dst string) error {
 			return fmt.Errorf("unsupported fixture file type %v: %q", info.Mode().Type(), p)
 		}
 
-		in, err := os.Open(p)
+		in, err := os.Open(p) //nolint:gosec // G122: test fixtures copied from the repository
 		if err != nil {
 			return err
 		}
@@ -97,7 +97,7 @@ func SetTreeModTime(root string, t time.Time) error {
 			dirs = append(dirs, p)
 			return nil
 		}
-		return os.Chtimes(p, t, t)
+		return os.Chtimes(p, t, t) //nolint:gosec // G122: test fixtures inside of a temporary directory
 	})
 	if err != nil {
 		return err

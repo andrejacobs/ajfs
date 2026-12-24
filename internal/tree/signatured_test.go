@@ -153,10 +153,7 @@ func listSignaturedRecursive(n *tree.SignaturedNode, result []string) []string {
 	}
 	current := n.FirstChild
 
-	for {
-		if current == nil {
-			break
-		}
+	for current != nil {
 		result = listSignaturedRecursive(current, result)
 		current = current.NextSibling
 	}

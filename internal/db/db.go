@@ -1034,7 +1034,7 @@ const (
 // Validation
 
 // Every entry takes at least this many bytes in the entry lookup table.
-var entryLookupSize = binary.Size(entryLookup{})
+var entryLookupSize = uint64(binary.Size(entryLookup{})) //nolint:gosec // G115: a small, fixed struct size
 
 // validateHeader does basic sanity checks on the header that was read from
 // disk, before any of its values are used to allocate memory or to seek.
@@ -1064,7 +1064,7 @@ func (dbf *DatabaseFile) validateHeader() error {
 		}
 	}
 
-	if uint64(h.EntriesCount)*uint64(entryLookupSize) > fileSize {
+	if uint64(h.EntriesCount)*entryLookupSize > fileSize {
 		return fmt.Errorf("entries count %d does not fit inside of the file (%d bytes)", h.EntriesCount, fileSize)
 	}
 

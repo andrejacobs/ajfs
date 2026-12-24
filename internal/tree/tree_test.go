@@ -160,10 +160,7 @@ func listRecursive(n *tree.Node, result []string) []string {
 	}
 	current := n.FirstChild
 
-	for {
-		if current == nil {
-			break
-		}
+	for current != nil {
 		result = listRecursive(current, result)
 		current = current.NextSibling
 	}

@@ -378,7 +378,8 @@ func TestVerifyChecksums(t *testing.T) {
 	_, err = f.Read(buffer[:])
 	require.NoError(t, err)
 	buffer[0] += 1
-	f.Write(buffer[:])
+	_, err = f.Write(buffer[:])
+	require.NoError(t, err)
 	_ = f.Close()
 
 	// Open and validate

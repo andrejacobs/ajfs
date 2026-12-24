@@ -93,7 +93,7 @@ func TestList(t *testing.T) {
 
 	// Verbose
 	outBuffer.Reset()
-	cfg.CommonConfig.Verbose = true
+	cfg.Verbose = true
 
 	err = list.Run(cfg)
 	assert.NoError(t, err)
@@ -143,7 +143,7 @@ func TestListWithHashes(t *testing.T) {
 
 	// Verbose
 	outBuffer.Reset()
-	cfg.CommonConfig.Verbose = true
+	cfg.Verbose = true
 
 	err = list.Run(cfg)
 	assert.NoError(t, err)

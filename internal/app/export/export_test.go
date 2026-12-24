@@ -59,17 +59,17 @@ func TestExportCSV(t *testing.T) {
 	defer os.Remove(expectedF.Name())
 
 	csvWriter := csv.NewWriter(expectedF)
-	csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Path"})
+	require.NoError(t, csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Path"}))
 
 	for _, exp := range expected {
-		csvWriter.Write([]string{
+		require.NoError(t, csvWriter.Write([]string{
 			fmt.Sprintf("%x", exp.pi.Id),
 			fmt.Sprintf("%d", exp.pi.Size),
 			exp.pi.Mode.String(),
 			exp.pi.ModTime.Format(time.RFC3339Nano),
 			fmt.Sprintf("%t", exp.pi.IsDir()),
 			exp.pi.Path,
-		})
+		}))
 	}
 
 	csvWriter.Flush()
@@ -106,12 +106,12 @@ func TestExportWithHashesCSV(t *testing.T) {
 	defer os.Remove(expectedF.Name())
 
 	csvWriter := csv.NewWriter(expectedF)
-	csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Hash (" + ajhash.AlgoSHA1.String() + ")", "Path"})
+	require.NoError(t, csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Hash (" + ajhash.AlgoSHA1.String() + ")", "Path"}))
 
 	for _, exp := range expected {
 		hashStr := hex.EncodeToString(exp.hash)
 
-		csvWriter.Write([]string{
+		require.NoError(t, csvWriter.Write([]string{
 			fmt.Sprintf("%x", exp.pi.Id),
 			fmt.Sprintf("%d", exp.pi.Size),
 			exp.pi.Mode.String(),
@@ -119,7 +119,7 @@ func TestExportWithHashesCSV(t *testing.T) {
 			fmt.Sprintf("%t", exp.pi.IsDir()),
 			hashStr,
 			exp.pi.Path,
-		})
+		}))
 	}
 
 	csvWriter.Flush()
@@ -413,17 +413,17 @@ func TestExportFullPath(t *testing.T) {
 	defer os.Remove(expectedF.Name())
 
 	csvWriter := csv.NewWriter(expectedF)
-	csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Path"})
+	require.NoError(t, csvWriter.Write([]string{"Id", "Size", "Mode", "ModTime", "IsDir", "Path"}))
 
 	for _, exp := range expected {
-		csvWriter.Write([]string{
+		require.NoError(t, csvWriter.Write([]string{
 			fmt.Sprintf("%x", exp.pi.Id),
 			fmt.Sprintf("%d", exp.pi.Size),
 			exp.pi.Mode.String(),
 			exp.pi.ModTime.Format(time.RFC3339Nano),
 			fmt.Sprintf("%t", exp.pi.IsDir()),
 			filepath.Join("/test/", exp.pi.Path),
-		})
+		}))
 	}
 
 	csvWriter.Flush()
@@ -504,11 +504,11 @@ func expectedDatabase(t *testing.T, dbPath string, hashes bool) []expectedEntry 
 
 		h1 = algo.Buffer()
 		require.NoError(t, random.SecureBytes(h1))
-		dbf.WriteHashEntry(0, h1)
+		require.NoError(t, dbf.WriteHashEntry(0, h1))
 
 		h3 = algo.Buffer()
 		require.NoError(t, random.SecureBytes(h3))
-		dbf.WriteHashEntry(2, h3)
+		require.NoError(t, dbf.WriteHashEntry(2, h3))
 	}
 
 	require.NoError(t, dbf.Close())

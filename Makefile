@@ -127,7 +127,7 @@ check-formatting:
 # Check for other possible issues in the code
 # NOTE: To install golangci-lint
 # https://golangci-lint.run/welcome/install/#local-installation
-# curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.64.5
+# curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.16.0
 .PHONY: check-lint
 check-lint:
 	@echo "Linting code"
