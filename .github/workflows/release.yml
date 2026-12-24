@@ -13,14 +13,15 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   fetch-depth: 0
 
             - name: Set up Go
-              uses: actions/setup-go@v5
+              uses: actions/setup-go@v7
               with:
-                  go-version: 1.25
+                  # Latest patch release (go.mod only says 1.25.0, which would miss security fixes)
+                  go-version: "1.25.x"
 
             - name: Install dependencies
               run: make go-deps
@@ -29,9 +30,9 @@ jobs:
               run: make check
 
             - name: Checking code quality with golangci-lint
-              uses: golangci/golangci-lint-action@v8
+              uses: golangci/golangci-lint-action@v10
               with:
-                  version: latest
+                  version: v2.16.0
 
             - name: Checking copyright and license is applied
               run: >-
