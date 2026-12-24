@@ -1,6 +1,6 @@
 module github.com/andrejacobs/ajfs
 
-go 1.25
+go 1.25.0
 
 require (
 	github.com/andrejacobs/go-aj v0.2.1
@@ -8,6 +8,7 @@ require (
 	github.com/schollz/progressbar/v3 v3.19.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.11.1
+	golang.org/x/text v0.41.0
 )
 
 require (

@@ -26,10 +26,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/andrejacobs/ajfs/internal/app/config"
 	"github.com/andrejacobs/ajfs/internal/app/diff"
 	"github.com/andrejacobs/ajfs/internal/app/scan"
+	"github.com/andrejacobs/ajfs/internal/db"
 	"github.com/andrejacobs/ajfs/internal/path"
 	"github.com/andrejacobs/ajfs/internal/testshared"
 	"github.com/andrejacobs/go-aj/ajhash"
@@ -1515,4 +1517,128 @@ func TestRunTwoDatabasesWithDifferentHashAlgos(t *testing.T) {
 
 	err := diff.Run(cfg)
 	require.NoError(t, err)
+}
+
+//-----------------------------------------------------------------------------
+// Options
+
+func scanToTemp(t *testing.T, root string, hashes bool, algo ajhash.Algo) string {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "unit-testing")
+	require.NoError(t, scan.Run(scan.Config{
+		CommonConfig: config.CommonConfig{
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+			DbPath: dbPath,
+		},
+		Root:            root,
+		CalculateHashes: hashes,
+		Algo:            algo,
+	}))
+	return dbPath
+}
+
+func changedPaths(t *testing.T, lhs string, rhs string, opts diff.Options) []string {
+	t.Helper()
+	var result []string
+	err := diff.CompareWithOptions(lhs, rhs, nil, nil, opts, func(d diff.Diff) error {
+		if (d.Path != ".") && (d.Type != diff.TypeNothing) {
+			result = append(result, d.String())
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return result
+}
+
+func TestCompareModTimeTolerance(t *testing.T) {
+	lhsRoot := t.TempDir()
+	rhsRoot := t.TempDir()
+	base := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+
+	for _, root := range []string{lhsRoot, rhsRoot} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "b.txt"), []byte("b"), 0o644))
+	}
+	require.NoError(t, os.Chtimes(filepath.Join(lhsRoot, "a.txt"), base, base))
+	require.NoError(t, os.Chtimes(filepath.Join(rhsRoot, "a.txt"), base, base.Add(1500*time.Millisecond)))
+	require.NoError(t, os.Chtimes(filepath.Join(lhsRoot, "b.txt"), base, base))
+	require.NoError(t, os.Chtimes(filepath.Join(rhsRoot, "b.txt"), base, base.Add(time.Minute)))
+
+	lhs := scanToTemp(t, lhsRoot, false, ajhash.AlgoSHA1)
+	rhs := scanToTemp(t, rhsRoot, false, ajhash.AlgoSHA1)
+
+	assert.Equal(t, []string{"f~~l~ a.txt", "f~~l~ b.txt"}, changedPaths(t, lhs, rhs, diff.Options{}))
+	assert.Equal(t, []string{"f~~l~ b.txt"}, changedPaths(t, lhs, rhs, diff.Options{ModTimeTolerance: 2 * time.Second}))
+}
+
+func TestCompareNormalizeUnicode(t *testing.T) {
+	lhsRoot := t.TempDir()
+	rhsRoot := t.TempDir()
+	base := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+
+	nfc := "caf\u00e9.txt"  // é as a single code point
+	nfd := "cafe\u0301.txt" // e followed by a combining acute accent
+
+	require.NoError(t, os.WriteFile(filepath.Join(lhsRoot, nfc), []byte("x"), 0o644))
+	require.NoError(t, os.Chtimes(filepath.Join(lhsRoot, nfc), base, base))
+	require.NoError(t, os.WriteFile(filepath.Join(rhsRoot, nfc), []byte("x"), 0o644))
+	require.NoError(t, os.Chtimes(filepath.Join(rhsRoot, nfc), base, base))
+
+	lhs := scanToTemp(t, lhsRoot, true, ajhash.AlgoSHA1)
+	rhs := scanToTemp(t, rhsRoot, true, ajhash.AlgoSHA1)
+
+	// Rewrite the RHS path as if it had been read from a file system that returns NFD
+	rewriteStoredPath(t, rhs, nfc, nfd)
+
+	assert.Equal(t, []string{"f---- " + nfc, "f++++ " + nfd}, changedPaths(t, lhs, rhs, diff.Options{}))
+	assert.Empty(t, changedPaths(t, lhs, rhs, diff.Options{NormalizeUnicode: true}))
+}
+
+// rewriteStoredPath recreates the database with one path (and its Id) replaced.
+func rewriteStoredPath(t *testing.T, dbPath string, from string, to string) {
+	t.Helper()
+	src, err := db.OpenDatabase(dbPath)
+	require.NoError(t, err)
+
+	var entries []path.Info
+	require.NoError(t, src.ReadAllEntries(func(idx int, pi path.Info) error {
+		if pi.Path == from {
+			pi.Path = to
+			pi.Id = path.IdFromPath(to)
+		}
+		entries = append(entries, pi)
+		return nil
+	}))
+	ht, err := src.ReadHashTable()
+	require.NoError(t, err)
+	algo, err := src.HashTableAlgo()
+	require.NoError(t, err)
+	root := src.RootPath()
+	require.NoError(t, src.Close())
+	require.NoError(t, os.Remove(dbPath))
+
+	dst, err := db.CreateDatabase(dbPath, root, db.FeatureHashTable)
+	require.NoError(t, err)
+	for i := range entries {
+		require.NoError(t, dst.WriteEntry(&entries[i]))
+	}
+	require.NoError(t, dst.FinishEntries())
+	require.NoError(t, dst.StartHashTable(algo))
+	for idx, hash := range ht {
+		require.NoError(t, dst.WriteHashEntry(idx, hash))
+	}
+	require.NoError(t, dst.FinishHashTable())
+	require.NoError(t, dst.Close())
+}
+
+func TestCompareWarnsOnDifferentHashAlgos(t *testing.T) {
+	lhs := scanToTemp(t, filepath.Join(diffRoot, "c"), true, ajhash.AlgoSHA1)
+	rhs := scanToTemp(t, filepath.Join(diffRoot, "d"), true, ajhash.AlgoSHA256)
+
+	var warnings []string
+	opts := diff.Options{Warn: func(msg string) { warnings = append(warnings, msg) }}
+	assert.Empty(t, changedPaths(t, lhs, rhs, opts))
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "hashing algorithms differ")
 }

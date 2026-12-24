@@ -22,6 +22,7 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/andrejacobs/ajfs/internal/app/diff"
 	"github.com/spf13/cobra"
@@ -108,11 +109,18 @@ in the output.`,
   ajfs diff -e=dl -e=fm /path/to/lhs /path/to/rhs
 
   # only show differences for files on LHS or RHS and exclude if the size or last modification time has been changed
-  ajfs diff -i=f- -i=f+ -e=s -e=l /path/to/lhs /path/to/rhs`,
+  ajfs diff -i=f- -i=f+ -e=s -e=l /path/to/lhs /path/to/rhs
+
+  # compare a snapshot taken on a Mac with one taken on a NAS (FAT/exFAT/SMB time resolution and Unicode file names)
+  ajfs diff --mtime-tolerance=2s --unicode-nfc mac.ajfs nas.ajfs`,
 	Args: cobra.MaximumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		cfg := diff.Config{
 			CommonConfig: commonConfig,
+			Options: diff.Options{
+				ModTimeTolerance: diffMtimeTolerance,
+				NormalizeUnicode: diffUnicodeNFC,
+			},
 		}
 
 		switch len(args) {
@@ -175,6 +183,10 @@ func init() {
 	diffCmd.Flags().StringArrayVarP(&excludeFilters, "exclude", "e", nil, "Exclude filter")
 	diffCmd.Flags().BoolVarP(&showStats, "stats", "s", false, "Display diffs and statistics")
 	diffCmd.Flags().BoolVarP(&showOnlyStats, "only-stats", "o", false, "Display only statistics")
+	diffCmd.Flags().DurationVar(&diffMtimeTolerance, "mtime-tolerance", 0,
+		"Ignore last modification time differences up to this duration (e.g. 2s for FAT, 10ms for exFAT)")
+	diffCmd.Flags().BoolVar(&diffUnicodeNFC, "unicode-nfc", false,
+		"Compare paths after Unicode NFC normalisation (e.g. macOS vs Linux/NAS file names with accents)")
 }
 
 var (
@@ -182,6 +194,9 @@ var (
 	excludeFilters []string
 	showStats      bool
 	showOnlyStats  bool
+
+	diffMtimeTolerance time.Duration
+	diffUnicodeNFC     bool
 )
 
 func printDiff(d diff.Diff) error {
