@@ -295,7 +295,7 @@ type searchShellPattern struct {
 }
 
 // Match path against a shell pattern.
-// pattern As supported by [filepath.Match].
+// pattern As supported by [path.Match].
 // baseOnly If true then only the  last part of the path will be checked.
 // insensitive If true then a case insensitive compare will be done.
 func NewShellPattern(pattern string, baseOnly bool, insensitive bool) (*searchShellPattern, error) {
@@ -303,7 +303,7 @@ func NewShellPattern(pattern string, baseOnly bool, insensitive bool) (*searchSh
 		pattern = strings.ToLower(pattern)
 	}
 	// Validate pattern
-	_, err := filepath.Match(pattern, "")
+	_, err := path.Match(pattern, "")
 	if err != nil {
 		return nil, err
 	}
@@ -317,15 +317,15 @@ func NewShellPattern(pattern string, baseOnly bool, insensitive bool) (*searchSh
 }
 
 func (s *searchShellPattern) Match(pi path.Info, hash []byte) (bool, error) {
-	path := pi.Path
+	p := pi.Path
 	if s.baseOnly {
-		path = filepath.Base(path)
+		p = path.Base(p)
 	}
 	if s.insensitive {
-		path = strings.ToLower(path)
+		p = strings.ToLower(p)
 	}
 
-	matched, err := filepath.Match(s.pattern, path)
+	matched, err := path.Match(s.pattern, p)
 	if err != nil {
 		return false, fmt.Errorf("failed to match the shell pattern %q. %v", s.pattern, err)
 	}
