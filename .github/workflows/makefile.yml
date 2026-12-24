@@ -29,7 +29,7 @@ jobs:
               run: make check
 
             - name: Checking code quality with golangci-lint
-              uses: golangci/golangci-lint-action@v10
+              uses: golangci/golangci-lint-action@v10.0.0
               with:
                   # Pinned so that a new release can't break the build, Dependabot keeps it up to date
                   version: v2.16.0
