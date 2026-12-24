@@ -41,6 +41,8 @@ type Config struct {
 	config.FilterConfig
 
 	KeepCopyPath string // Path to where a copy of the existing database should be kept
+
+	Strict bool // Fail on the first path that can't be read, instead of skipping it.
 }
 
 // Process the ajfs update command.
@@ -96,6 +98,7 @@ func Run(cfg Config) error {
 		FilterConfig: cfg.FilterConfig,
 		Root:         oldDbf.RootPath(),
 		InitOnly:     true,
+		Strict:       cfg.Strict,
 	}
 
 	if oldDbf.Features().HasHashTable() {
@@ -106,8 +109,15 @@ func Run(cfg Config) error {
 		}
 	}
 
+	// Errors wrapping config.ErrPartial (e.g. unreadable paths that were skipped)
+	// still produced a valid database and are reported at the end.
+	var partialErrs []error
+
 	if err = scan.Run(scanCfg); err != nil {
-		return errFn(err)
+		if !errors.Is(err, config.ErrPartial) {
+			return errFn(err)
+		}
+		partialErrs = append(partialErrs, err)
 	}
 
 	// Copy existing hashes over for matching entries
@@ -127,6 +137,16 @@ func Run(cfg Config) error {
 				return nil
 			}
 
+			// Only keep the hash when the file looks unchanged. Otherwise leave the
+			// zero hash in place so that resume will calculate it again.
+			newPi, err := newDbf.ReadEntryAtIndex(int(v.Index))
+			if err != nil {
+				return err
+			}
+			if !unchangedFile(&pi, &newPi) {
+				return nil
+			}
+
 			return newDbf.WriteHashEntry(int(v.Index), hash)
 		})
 		if err != nil {
@@ -142,11 +162,30 @@ func Run(cfg Config) error {
 			CommonConfig: cfg.CommonConfig,
 		}
 		if err = resume.Run(resumeCfg); err != nil {
-			// Only state in which we will keep the backup and new one
-			return err
+			if !errors.Is(err, config.ErrPartial) {
+				// Only state in which we will keep the backup and new one
+				return err
+			}
+			partialErrs = append(partialErrs, err)
 		}
 	}
 
-	// Delete the back up
-	return os.Remove(backupDbPath)
+	// Delete the back up (it needs to be closed first on Windows)
+	if err = oldDbf.Close(); err != nil {
+		return err
+	}
+	if err = os.Remove(backupDbPath); err != nil {
+		return err
+	}
+
+	return errors.Join(partialErrs...)
+}
+
+// unchangedFile reports whether the new entry is still the same regular file
+// as the old entry, judging by its size and modification time. Permission
+// changes do not change the content and thus do not need rehashing.
+func unchangedFile(oldPi *path.Info, newPi *path.Info) bool {
+	return newPi.IsFile() &&
+		(oldPi.Size == newPi.Size) &&
+		oldPi.ModTime.Equal(newPi.ModTime)
 }

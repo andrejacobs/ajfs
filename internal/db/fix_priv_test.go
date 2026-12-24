@@ -73,7 +73,7 @@ func TestFixEmptyDatabase(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -122,7 +122,7 @@ func TestFixEmptyDatabaseWithHashes(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -158,7 +158,7 @@ func TestFixValidDatabase(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -192,7 +192,7 @@ func TestFixValidDatabaseWithHashes(t *testing.T) {
 
 	exp1 := `Signature: AJFS
 Version: 1
-Root: "/test"
+Root: ` + testRootQuoted(t) + `
 `
 	assert.Contains(t, outStr, exp1)
 	assert.NotContains(t, outStr, ">>")
@@ -431,7 +431,8 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	}
 
 	// Dirs
-	for i := range 5 {
+	const dirCount = 5
+	for i := range dirCount {
 		dirPath := fmt.Sprintf("some/dir-%d", i)
 		p := path.Info{
 			Id:      path.IdFromPath(dirPath),
@@ -470,13 +471,18 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	if hashTable {
 		algo := ajhash.AlgoSHA1
 		if err := dbf.StartHashTable(algo); err != nil {
-			return nil
+			return err
 		}
 
 		for i := range expCount {
 			h := make([]byte, algo.Size())
-			random.SecureBytes(h)
-			dbf.WriteHashEntry(i, h)
+			if err := random.SecureBytes(h); err != nil {
+				return err
+			}
+			// The file entries come after the directories
+			if err := dbf.WriteHashEntry(dirCount+i, h); err != nil {
+				return err
+			}
 		}
 
 		if err := dbf.FinishHashTable(); err != nil {
@@ -489,4 +495,13 @@ func createTestDatabase(dbPath string, hashTable bool) error {
 	}
 
 	return nil
+}
+
+// testRootQuoted is how fix prints the root "/test" the test databases are
+// created with: made absolute (D:\\test on Windows) and quoted.
+func testRootQuoted(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("/test")
+	require.NoError(t, err)
+	return fmt.Sprintf("%q", root)
 }

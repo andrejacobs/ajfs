@@ -24,9 +24,7 @@ package tree
 import (
 	"fmt"
 	"io"
-	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/andrejacobs/ajfs/internal/path"
 )
@@ -68,7 +66,7 @@ func (t *Tree) Insert(pi path.Info) *Node {
 	}
 
 	// Ensure all parent nodes exist
-	name := filepath.Base(pi.Path)
+	name := path.Base(pi.Path)
 	parent := t.makeParents(pi.Path)
 
 	// Check if we need to create the new node or update an existing one
@@ -85,12 +83,12 @@ func (t *Tree) Insert(pi path.Info) *Node {
 }
 
 // Find the node for the specified path.
-func (t *Tree) Find(path string) *Node {
-	if path == "." {
+func (t *Tree) Find(p string) *Node {
+	if p == "." {
 		return t.root
 	}
 
-	parts := strings.Split(path, string(filepath.Separator))
+	parts := path.Split(p)
 	head, tail := split(parts)
 
 	return t.findRecursive(t.root, head, tail)
@@ -115,8 +113,8 @@ func (t *Tree) PrintWithLimit(w io.Writer, limit int) {
 }
 
 // Ensure all parent nodes for the path exists in the tree.
-func (t *Tree) makeParents(path string) *Node {
-	parts := strings.Split(path, string(filepath.Separator))
+func (t *Tree) makeParents(p string) *Node {
+	parts := path.Split(p)
 	head, tail := split(parts)
 
 	return t.makeParentsRecursive(t.root, head, tail)

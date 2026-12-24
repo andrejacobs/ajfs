@@ -66,7 +66,7 @@ file signature hash calculations on both systems and the use:
   ajfs tosync --hash lhs.ajfs rhs.ajfs
 `,
 	Args: cobra.RangeArgs(1, 2),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := tosync.Config{
 			CommonConfig: commonConfig,
 			OnlyHashes:   tosyncHashesOnly,
@@ -85,8 +85,10 @@ file signature hash calculations on both systems and the use:
 		cfg.Fn = printToSync
 
 		if err := tosync.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

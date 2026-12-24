@@ -45,7 +45,7 @@ var exportCmd = &cobra.Command{
   # export to a hashdeep file. NOTE: the database must contain file signature hashes
   ajfs export --format=hashdeep /path/to/export.sha256`,
 	Args: cobra.RangeArgs(1, 2),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := export.Config{
 			CommonConfig: commonConfig,
 			FullPaths:    exportFullPaths,
@@ -70,12 +70,14 @@ var exportCmd = &cobra.Command{
 		case "hashdeep":
 			cfg.Format = export.FormatHashdeep
 		default:
-			exitOnError(fmt.Errorf("invalid export format %q", exportFormat), 1)
+			return fmt.Errorf("invalid export format %q", exportFormat)
 		}
 
 		if err := export.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

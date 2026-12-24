@@ -55,7 +55,7 @@ Use '--restore /path/to/___.bak' to restore a backup header to a database.
   # restore a backup header file
   ajfs fix --restore /path/to/header.ajfs.bak /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := fix.Config{
 			CommonConfig: commonConfig,
 			Stdin:        os.Stdin,
@@ -65,8 +65,10 @@ Use '--restore /path/to/___.bak' to restore a backup header to a database.
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := fix.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

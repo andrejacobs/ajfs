@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/andrejacobs/ajfs/internal/app/config"
 	"github.com/andrejacobs/ajfs/internal/app/scan"
@@ -35,6 +36,7 @@ import (
 	"github.com/andrejacobs/ajfs/internal/path"
 	"github.com/andrejacobs/go-aj/file"
 	"github.com/andrejacobs/go-collection/collection"
+	"golang.org/x/text/unicode/norm"
 )
 
 // LHS = Left Hand Side (a)
@@ -50,7 +52,34 @@ type Config struct {
 	IncludeFilters []FilterFlags
 	ExcludeFilters []FilterFlags
 
+	Options Options
+
 	Fn CompareFn
+}
+
+// Options that change how the two sides are compared.
+type Options struct {
+	// Differences in the last modification time up to and including this
+	// duration are not reported. Useful when comparing across file systems
+	// with a different time resolution (e.g. FAT 2s, exFAT 10ms, SMB).
+	ModTimeTolerance time.Duration
+
+	// Compare paths after Unicode NFC normalisation. macOS commonly returns
+	// file names in decomposed form (NFD) while Linux and most NAS devices
+	// return what was written (usually NFC), so the same name can be stored
+	// as different bytes. When set, the Diff.Id is derived from the
+	// normalised path.
+	NormalizeUnicode bool
+
+	// Warn receives warnings, e.g. when the hashes can't be compared because
+	// the two sides used different hashing algorithms.
+	Warn func(msg string)
+}
+
+func (o Options) warn(msg string) {
+	if o.Warn != nil {
+		o.Warn(msg)
+	}
 }
 
 // Process the ajfs diff command.
@@ -65,12 +94,12 @@ func Run(cfg Config) error {
 	}
 	if !lhsExists {
 		cfg.VerbosePrintln(fmt.Sprintf("Creating temporary database for LHS: %q", cfg.LhsPath))
-		dbPath, err := makeTempDatabase(cfg, cfg.LhsPath)
+		dbPath, cleanup, err := makeTempDatabase(cfg, cfg.LhsPath)
 		if err != nil {
 			return fmt.Errorf("failed to create temporary database for left hand side. %w", err)
 		}
 		cfg.LhsPath = dbPath
-		defer os.Remove(dbPath)
+		defer cleanup()
 	}
 
 	if cfg.RhsPath == "" {
@@ -88,12 +117,12 @@ func Run(cfg Config) error {
 	}
 	if !rhsExists {
 		cfg.VerbosePrintln(fmt.Sprintf("Creating temporary database for RHS: %q", cfg.RhsPath))
-		dbPath, err := makeTempDatabase(cfg, cfg.RhsPath)
+		dbPath, cleanup, err := makeTempDatabase(cfg, cfg.RhsPath)
 		if err != nil {
 			return fmt.Errorf("failed to create temporary database for right hand side. %w", err)
 		}
 		cfg.RhsPath = dbPath
-		defer os.Remove(dbPath)
+		defer cleanup()
 	}
 
 	if cfg.IncludeFilters == nil {
@@ -104,7 +133,10 @@ func Run(cfg Config) error {
 	}
 
 	cfg.VerbosePrintln("Checking differences ...")
-	err = Compare(cfg.LhsPath, cfg.RhsPath, cfg.IncludeFilters, cfg.ExcludeFilters, cfg.Fn)
+	if cfg.Options.Warn == nil {
+		cfg.Options.Warn = func(msg string) { cfg.Errorln("WARNING: " + msg) }
+	}
+	err = CompareWithOptions(cfg.LhsPath, cfg.RhsPath, cfg.IncludeFilters, cfg.ExcludeFilters, cfg.Options, cfg.Fn)
 	if err != nil {
 		return err
 	}
@@ -409,6 +441,14 @@ type CompareFn func(d Diff) error
 func Compare(lhsPath string, rhsPath string,
 	includeFilters []FilterFlags, excludeFilters []FilterFlags,
 	fn CompareFn) error {
+	return CompareWithOptions(lhsPath, rhsPath, includeFilters, excludeFilters, Options{}, fn)
+}
+
+// CompareWithOptions is the same as [Compare] but with control over how the
+// two sides are compared.
+func CompareWithOptions(lhsPath string, rhsPath string,
+	includeFilters []FilterFlags, excludeFilters []FilterFlags,
+	opts Options, fn CompareFn) error {
 
 	for _, f := range includeFilters {
 		if err := f.Validate(); err != nil {
@@ -435,6 +475,11 @@ func Compare(lhsPath string, rhsPath string,
 	defer rhs.Close()
 
 	var compFn = fn
+
+	// A FilterNoOp filter matches nothing, so leaving it in would cause an
+	// include list of only no-ops to drop every difference.
+	includeFilters = withoutNoOps(includeFilters)
+	excludeFilters = withoutNoOps(excludeFilters)
 
 	hasIncludeFilters := len(includeFilters) > 0
 	hasExcludeFilters := len(excludeFilters) > 0
@@ -475,7 +520,7 @@ func Compare(lhsPath string, rhsPath string,
 	onlyLHS := false
 
 	if lhs.Features().HasHashTable() && rhs.Features().HasHashTable() {
-		err = compareWithHashes(lhs, rhs, onlyLHS, compFn)
+		err = compareWithHashes(lhs, rhs, onlyLHS, opts, compFn)
 		if err != nil {
 			if err != SkipAll {
 				return err
@@ -483,7 +528,7 @@ func Compare(lhsPath string, rhsPath string,
 			return nil
 		}
 	} else {
-		err = CompareDatabases(lhs, rhs, onlyLHS, compFn)
+		err = compareDatabases(lhs, rhs, onlyLHS, opts, compFn)
 		if err != nil {
 			if err != SkipAll {
 				return err
@@ -496,12 +541,16 @@ func Compare(lhsPath string, rhsPath string,
 }
 
 func CompareDatabases(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, fn CompareFn) error {
-	lhsMap, err := lhs.BuildIdToInfoMap()
+	return compareDatabases(lhs, rhs, onlyLHS, Options{}, fn)
+}
+
+func compareDatabases(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, opts Options, fn CompareFn) error {
+	lhsMap, err := buildInfoMap(lhs, opts)
 	if err != nil {
 		return fmt.Errorf("left hand side error. %w", err)
 	}
 
-	rhsMap, err := rhs.BuildIdToInfoMap()
+	rhsMap, err := buildInfoMap(rhs, opts)
 	if err != nil {
 		return fmt.Errorf("right hand side error. %w", err)
 	}
@@ -550,19 +599,23 @@ func CompareDatabases(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, 
 
 	// What exists in both
 	both := collection.MapIntersection(lhsMap, rhsMap)
-	for k := range both {
-		lv := lhsMap[k]
-		rv := rhsMap[k]
+	// Report the changes in a stable order (sorted by path) just like the LHS and RHS only entries.
+	sortedBoth := collection.MapSortedByValueFunc(both, lessFn)
+	for _, kv := range sortedBoth {
+		lv := kv.Value
+		rv := rhsMap[kv.Key]
 
 		// Check what has changed
 		var changed ChangedFlags
 		if lv.Mode != rv.Mode {
 			changed |= ChangedMode
 		}
-		if lv.Size != rv.Size {
+		// The size of a directory is file system specific (e.g. 4096 on ext4 vs
+		// entry count based on APFS) and thus only noise when comparing.
+		if !lv.IsDir() && (lv.Size != rv.Size) {
 			changed |= ChangedSize
 		}
-		if lv.ModTime != rv.ModTime {
+		if !modTimeEqual(lv.ModTime, rv.ModTime, opts.ModTimeTolerance) {
 			changed |= ChangedModTime
 		}
 
@@ -589,7 +642,7 @@ func CompareDatabases(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, 
 	return nil
 }
 
-func compareWithHashes(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, fn CompareFn) error {
+func compareWithHashes(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool, opts Options, fn CompareFn) error {
 	lhsAlgo, err := lhs.HashTableAlgo()
 	if err != nil {
 		return fmt.Errorf("failed to get the left hand side hashing algorithm. %w", err)
@@ -602,20 +655,21 @@ func compareWithHashes(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool,
 
 	if lhsAlgo != rhsAlgo {
 		// Can't compare hashes so just do normal compare
-		return CompareDatabases(lhs, rhs, onlyLHS, fn)
+		opts.warn(fmt.Sprintf("file signature hashes are not compared because the hashing algorithms differ (%s vs %s)", lhsAlgo, rhsAlgo))
+		return compareDatabases(lhs, rhs, onlyLHS, opts, fn)
 	}
 
-	lhsMap, err := lhs.BuildIdToHashMap()
+	lhsMap, err := buildHashMap(lhs, opts)
 	if err != nil {
 		return fmt.Errorf("failed to build the left hand side hash map. %w", err)
 	}
 
-	rhsMap, err := rhs.BuildIdToHashMap()
+	rhsMap, err := buildHashMap(rhs, opts)
 	if err != nil {
 		return fmt.Errorf("failed to build the right hand side hash map. %w", err)
 	}
 
-	err = CompareDatabases(lhs, rhs, onlyLHS, func(d Diff) error {
+	err = compareDatabases(lhs, rhs, onlyLHS, opts, func(d Diff) error {
 		// Check if the hashes are different if this diff is for a file (!dir)
 		// and the diff thus far indicates nothing or meta has changed
 		if !d.IsDir && ((d.Type == TypeNothing) || (d.Type == TypeChanged)) {
@@ -638,22 +692,31 @@ func compareWithHashes(lhs *db.DatabaseFile, rhs *db.DatabaseFile, onlyLHS bool,
 
 // Create a temporary database by scanning the path.
 // Returns the path of the temporary database.
-func makeTempDatabase(cfg Config, path string) (string, error) {
-	dbPath := filepath.Join(os.TempDir(), filepath.Base(path)+".ajfs")
+func makeTempDatabase(cfg Config, path string) (string, func(), error) {
+	// Each temporary database gets its own directory. Using only the base name
+	// of the path caused /a/photos and /b/photos to share (and overwrite) the
+	// same database and thus to always compare equal.
+	dir, err := os.MkdirTemp("", "ajfs-diff-*")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+
+	dbPath := filepath.Join(dir, filepath.Base(path)+".ajfs")
 
 	scanCfg := scan.Config{
 		CommonConfig: cfg.CommonConfig,
 		Root:         path,
 	}
 	scanCfg.DbPath = dbPath
-	scanCfg.ForceOverride = true
 
-	err := scan.Run(scanCfg)
-	if err != nil {
-		return "", err
+	// Paths that could not be read are reported by scan and do not stop the diff
+	if err := scan.Run(scanCfg); (err != nil) && !errors.Is(err, config.ErrPartial) {
+		cleanup()
+		return "", nil, err
 	}
 
-	return dbPath, nil
+	return dbPath, cleanup, nil
 }
 
 //-----------------------------------------------------------------------------
@@ -715,4 +778,71 @@ func (ds *DiffStats) Compare(d Diff) error {
 	}
 
 	return ds.Fn(d)
+}
+
+// withoutNoOps returns the filters that are not FilterNoOp.
+func withoutNoOps(filters []FilterFlags) []FilterFlags {
+	result := make([]FilterFlags, 0, len(filters))
+	for _, f := range filters {
+		if f != FilterNoOp {
+			result = append(result, f)
+		}
+	}
+	return result
+}
+
+// idFn returns the function used to identify the same path on both sides.
+func idFn(opts Options) func(pi *path.Info) path.Id {
+	if opts.NormalizeUnicode {
+		return func(pi *path.Info) path.Id {
+			if norm.NFC.IsNormalString(pi.Path) {
+				return pi.Id
+			}
+			return path.IdFromPath(norm.NFC.String(pi.Path))
+		}
+	}
+	return func(pi *path.Info) path.Id {
+		return pi.Id
+	}
+}
+
+func buildInfoMap(dbf *db.DatabaseFile, opts Options) (db.IdToInfoMap, error) {
+	if !opts.NormalizeUnicode {
+		return dbf.BuildIdToInfoMap()
+	}
+
+	id := idFn(opts)
+	result := make(db.IdToInfoMap, dbf.EntriesCount())
+	err := dbf.ReadAllEntries(func(idx int, pi path.Info) error {
+		pi.Id = id(&pi)
+		result[pi.Id] = pi
+		return nil
+	})
+	return result, err
+}
+
+func buildHashMap(dbf *db.DatabaseFile, opts Options) (db.IdToHashMap, error) {
+	if !opts.NormalizeUnicode {
+		return dbf.BuildIdToHashMap()
+	}
+
+	id := idFn(opts)
+	result := make(db.IdToHashMap, dbf.FileEntriesCount())
+	err := dbf.ReadAllEntriesWithHashes(func(idx int, pi path.Info, hash []byte) error {
+		result[id(&pi)] = hash
+		return nil
+	})
+	return result, err
+}
+
+// modTimeEqual reports whether a and b are equal within the tolerance.
+func modTimeEqual(a time.Time, b time.Time, tolerance time.Duration) bool {
+	if tolerance <= 0 {
+		return a.Equal(b)
+	}
+	d := a.Sub(b)
+	if d < 0 {
+		d = -d
+	}
+	return d <= tolerance
 }

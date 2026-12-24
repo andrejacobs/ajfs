@@ -23,7 +23,7 @@ package resume
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"hash"
 	"io"
 	"os"
@@ -71,7 +71,7 @@ func TestResumeWithHashingErrors(t *testing.T) {
 	resumeCfg.hashFn = func(ctx context.Context, path string, hasher hash.Hash, w io.Writer) ([]byte, uint64, error) {
 		count++
 		if count == 3 || count == 7 {
-			return nil, 0, fmt.Errorf(expErrMsg)
+			return nil, 0, errors.New(expErrMsg)
 		}
 		return file.Hash(ctx, path, hasher, w)
 	}
@@ -80,7 +80,8 @@ func TestResumeWithHashingErrors(t *testing.T) {
 	var errOutput bytes.Buffer
 	resumeCfg.Stderr = &errOutput
 	err = Run(resumeCfg)
-	require.NoError(t, err)
+	// Completed, but with files that could not be hashed
+	require.ErrorIs(t, err, config.ErrPartial)
 	require.Contains(t, errOutput.String(), expErrMsg)
 
 	// Check incomplete hashes

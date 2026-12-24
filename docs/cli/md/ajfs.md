@@ -15,6 +15,14 @@ Which can then be used in an offline and independent way to do the following:
 * List or export the entries to CSV, JSON or Hashdeep.
 * Display the entries as a tree.
 
+Exit codes:
+  0  Success.
+  1  An error occurred.
+  2  Completed, but some files or directories could not be processed (for
+     example unreadable paths that were skipped while scanning, or files
+     that could not be hashed). The database is valid; use "ajfs resume"
+     to retry the missing file signature hashes.
+
 
 ### Options
 
@@ -36,6 +44,6 @@ Which can then be used in an offline and independent way to do the following:
 * [ajfs scan](ajfs_scan.md)	 - Create a new database.
 * [ajfs search](ajfs_search.md)	 - Search for matching path entries.
 * [ajfs tosync](ajfs_tosync.md)	 - Show which files need to be synced from the LHS to the RHS.
-* [ajfs tree](ajfs_tree.md)	 - Display the file hiearchy tree.
+* [ajfs tree](ajfs_tree.md)	 - Display the file hierarchy tree.
 * [ajfs update](ajfs_update.md)	 - Perform a new scan and update an existing database.
 

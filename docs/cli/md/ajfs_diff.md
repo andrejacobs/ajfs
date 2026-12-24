@@ -35,7 +35,7 @@ Differences are displayed in the following format:
 
    * f or d: to denote a file or directory.
    * m: type and or permissions has changed.
-   * s: size has changed.
+   * s: size has changed (files only, directory sizes are file system specific and not compared).
    * l: last modification date has changed.
    * x: file signature hash has changed.
    * ~: this property has not changed.
@@ -85,21 +85,27 @@ ajfs diff [flags]
   # only show differences where the last modification time has not been changed
   ajfs diff --exclude=l /path/to/lhs /path/to/rhs
 
-  # ignore differences where a directory's size or a file's mode has changed (e.g. copying files from a Mac to a NAS)
-  ajfs diff -e=ds -e=fm /path/to/lhs /path/to/rhs
+  # ignore differences where a directory's last modification time or a file's mode has changed (e.g. copying files from a Mac to a NAS)
+  ajfs diff -e=dl -e=fm /path/to/lhs /path/to/rhs
 
   # only show differences for files on LHS or RHS and exclude if the size or last modification time has been changed
   ajfs diff -i=f- -i=f+ -e=s -e=l /path/to/lhs /path/to/rhs
+
+  # compare a snapshot taken on a Mac with one taken on a NAS (FAT/exFAT/SMB time resolution and Unicode file names)
+  ajfs diff --mtime-tolerance=2s --unicode-nfc mac.ajfs nas.ajfs
 ```
 
 ### Options
 
 ```
-  -e, --exclude stringArray   Exclude filter
-  -h, --help                  help for diff
-  -i, --include stringArray   Include filter
-  -o, --only-stats            Display only statistics
-  -s, --stats                 Display diffs and statistics
+  -e, --exclude stringArray        Exclude filter
+      --exit-code                  Exit with 1 when differences were found, 0 when there were none and 2 on errors (like diff(1)).
+  -h, --help                       help for diff
+  -i, --include stringArray        Include filter
+      --mtime-tolerance duration   Ignore last modification time differences up to this duration (e.g. 2s for FAT, 10ms for exFAT)
+  -o, --only-stats                 Display only statistics
+  -s, --stats                      Display diffs and statistics
+      --unicode-nfc                Compare paths after Unicode NFC normalisation (e.g. macOS vs Linux/NAS file names with accents)
 ```
 
 ### Options inherited from parent commands

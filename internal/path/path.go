@@ -36,7 +36,7 @@ type Id file.PathHash
 // Describe a found path while scanning.
 type Info struct {
 	Id   Id     // The unique identifier
-	Path string // The file system path
+	Path string // The file system path relative to the root. Always uses '/' as the separator (see FromOS).
 
 	Size    uint64      // Size in bytes, if it is a file
 	Mode    fs.FileMode // Type and permission bits
@@ -75,6 +75,10 @@ func IdFromPath(path string) Id {
 
 // Create the path info from the results of a file system walk [filepath.WalkDir] or [file.Walker].
 func InfoFromWalk(path string, entry fs.DirEntry) (Info, error) {
+	// Store the path with '/' separators so that the same hierarchy produces the
+	// same path and Id on every operating system (e.g. a Windows and a Linux snapshot).
+	path = FromOS(path)
+
 	fileInfo, err := entry.Info()
 	if err != nil {
 		return Info{}, fmt.Errorf("failed to create the path.Info object from path %q. %w", path, err)

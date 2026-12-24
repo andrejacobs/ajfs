@@ -25,6 +25,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -40,6 +41,19 @@ type Scanner struct {
 
 	DirExcluder  file.MatchPathFn // Determine which directories should not be walked
 	FileExcluder file.MatchPathFn // Determine which files should not be walked
+
+	// Files that must never be stored, e.g. the database that is being
+	// written to when it lives inside of the hierarchy being scanned.
+	// Files are compared using os.SameFile and paths that don't exist are ignored.
+	ExcludeFiles []string
+
+	// Strict makes the scan fail on the first path that can't be read.
+	// By default such paths are reported to OnSkip and skipped.
+	Strict bool
+
+	// OnSkip is called for every path that is skipped because it could not be
+	// read (only when Strict is false).
+	OnSkip func(path string, err error)
 }
 
 // Create a new scanner.
@@ -75,31 +89,85 @@ func (s Scanner) Scan(ctx context.Context, dbf *db.DatabaseFile) error {
 	w.FileExcluder = s.FileExcluder
 	w.DirExcluder = s.DirExcluder
 
-	fn := func(rcvPath string, d fs.DirEntry, rcvErr error) error {
-		if rcvErr != nil {
-			return rcvErr
-		}
+	excluded := excludedFiles(s.ExcludeFiles)
+	root := dbf.RootPath()
 
+	fn := func(rcvPath string, d fs.DirEntry, rcvErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		relPath, err := filepath.Rel(dbf.RootPath(), rcvPath)
+		if rcvErr != nil {
+			return s.skip(root, rcvPath, d, rcvErr)
+		}
+
+		if (len(excluded) > 0) && !d.IsDir() && isExcluded(rcvPath, excluded) {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(root, rcvPath)
 		if err != nil {
 			return err
 		}
 
 		info, err := path.InfoFromWalk(relPath, d)
 		if err != nil {
-			return err
+			// e.g. the file was deleted while scanning
+			return s.skip(root, rcvPath, d, err)
 		}
 
 		return dbf.WriteEntry(&info)
 	}
 
-	if err := w.Walk(dbf.RootPath(), fn); err != nil {
-		return fmt.Errorf("failed to scan %q and create ajfs database %q. %w", dbf.RootPath(), dbf.Path(), err)
+	if err := w.Walk(root, fn); err != nil {
+		return fmt.Errorf("failed to scan %q and create ajfs database %q. %w", root, dbf.Path(), err)
 	}
 
 	return dbf.FinishEntries()
+}
+
+// skip decides what to do with a path that could not be read.
+func (s Scanner) skip(root string, p string, d fs.DirEntry, err error) error {
+	// The root itself can't be skipped and strict mode fails on everything.
+	// (d is nil when WalkDir could not read the root).
+	if s.Strict || (d == nil) || (filepath.Clean(p) == filepath.Clean(root)) {
+		return err
+	}
+
+	if s.OnSkip != nil {
+		s.OnSkip(p, err)
+	}
+
+	if (d != nil) && d.IsDir() {
+		// WalkDir calls back a second time for a directory it could not read.
+		// The directory itself has already been stored at this point.
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func excludedFiles(paths []string) []os.FileInfo {
+	result := make([]os.FileInfo, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil {
+			result = append(result, fi)
+		}
+	}
+	return result
+}
+
+func isExcluded(p string, excluded []os.FileInfo) bool {
+	base := filepath.Base(p)
+	for _, ex := range excluded {
+		if ex.Name() != base {
+			continue
+		}
+		if fi, err := os.Stat(p); (err == nil) && os.SameFile(fi, ex) {
+			return true
+		}
+	}
+	return false
 }

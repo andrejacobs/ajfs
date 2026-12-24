@@ -103,7 +103,7 @@ release: guard-GITHUB_TOKEN guard-GH_PAT_HOMEBREW
 .PHONY: test
 test:
 	@echo "Running unit-tests"
-	@@SKIP_TEST=1 go test -count=1 -race ./...
+	@go test -count=1 -race ./...
 
 # Run unit-testing with race detector and code coverage report
 .PHONY: test-cover
@@ -112,7 +112,13 @@ test-cover:
 	$(eval COVERAGE_REPORT := ${REPORT_OUTPUT_DIR}/codecoverage)
 	@mkdir -p "${REPORT_OUTPUT_DIR}"
 	@go test -v -count=1 -race ./... -coverprofile="${COVERAGE_REPORT}"
-	
+
+# Fuzz the database reader with damaged files (override with FUZZTIME=5m)
+FUZZTIME ?= 30s
+.PHONY: fuzz
+fuzz:
+	@go test -run='^$$' -fuzz=FuzzOpenDatabase -fuzztime=${FUZZTIME} ./internal/db
+
 # Check that the source code is formatted correctly according to the gofmt standards
 .PHONY: check-formatting
 check-formatting:
@@ -121,7 +127,7 @@ check-formatting:
 # Check for other possible issues in the code
 # NOTE: To install golangci-lint
 # https://golangci-lint.run/welcome/install/#local-installation
-# curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.64.5
+# curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.16.0
 .PHONY: check-lint
 check-lint:
 	@echo "Linting code"

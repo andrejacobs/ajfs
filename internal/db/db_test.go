@@ -148,7 +148,8 @@ func TestOpenDatabase(t *testing.T) {
 	_ = os.Remove(tempFile)
 
 	// Create a valid "empty" database
-	expRoot := "/test"
+	expRoot, err := filepath.Abs("/test") // D:\test on Windows
+	require.NoError(t, err)
 	dbf, err := db.CreateDatabase(tempFile, expRoot, db.FeatureJustEntries)
 	defer os.Remove(tempFile)
 	require.NoError(t, err)
@@ -378,7 +379,8 @@ func TestVerifyChecksums(t *testing.T) {
 	_, err = f.Read(buffer[:])
 	require.NoError(t, err)
 	buffer[0] += 1
-	f.Write(buffer[:])
+	_, err = f.Write(buffer[:])
+	require.NoError(t, err)
 	_ = f.Close()
 
 	// Open and validate

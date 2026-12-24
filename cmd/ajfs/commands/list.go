@@ -39,7 +39,7 @@ var listCmd = &cobra.Command{
   # display full paths, file signature hashes and more information for each entry
   ajfs list --full --hash --more /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := list.Config{
 			CommonConfig:     commonConfig,
 			DisplayFullPaths: listDisplayFullPaths,
@@ -49,8 +49,10 @@ var listCmd = &cobra.Command{
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := list.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

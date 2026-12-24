@@ -79,7 +79,7 @@ func TestParsePathRegexToMatchPathFn(t *testing.T) {
 
 //-----------------------------------------------------------------------------
 
-// Pretend to be a fs.DirEntry
+// Pretend to be a fs.DirEntry.
 type fakeDirEntry struct {
 }
 
@@ -99,7 +99,7 @@ func (f fakeDirEntry) Info() (fs.FileInfo, error) {
 	return fakeFileInfo{}, nil
 }
 
-// Pretend to be a fs.FileInfo
+// Pretend to be a fs.FileInfo.
 type fakeFileInfo struct {
 }
 

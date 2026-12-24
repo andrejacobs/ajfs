@@ -29,7 +29,7 @@ import (
 // ajfs tree.
 var treeCmd = &cobra.Command{
 	Use:   "tree",
-	Short: "Display the file hiearchy tree.",
+	Short: "Display the file hierarchy tree.",
 	Long:  `Display the file hiearchy as a tree in a similar way the popular tree command does.`,
 	Example: `  # display the entire hierarchy from the default ./db.ajfs
   ajfs tree
@@ -46,7 +46,7 @@ var treeCmd = &cobra.Command{
   # display only directories and limit the depth to 3 layers starting at the subtree
   ajfs tree --dirs --limit 3 /path/to/database.ajfs /sub/tree/path/inside`,
 	Args: cobra.MaximumNArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := tree.Config{
 			CommonConfig: commonConfig,
 			OnlyDirs:     treeOnlyDirs,
@@ -59,7 +59,7 @@ var treeCmd = &cobra.Command{
 		case 1:
 			exists, err := file.FileExists(args[0])
 			if err != nil {
-				exitOnError(err, 1)
+				return err
 			}
 
 			if exists {
@@ -76,8 +76,10 @@ var treeCmd = &cobra.Command{
 		}
 
 		if err := tree.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

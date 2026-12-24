@@ -38,7 +38,7 @@ NOTE: The database must have been created using the "--hash" option.`,
   # resume the specific database and display a progress bar
   ajfs resume --progress /path/to/database.ajfs`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		commonConfig.Progress = showProgress
 
 		cfg := resume.Config{
@@ -47,8 +47,10 @@ NOTE: The database must have been created using the "--hash" option.`,
 		cfg.DbPath = dbPathFromArgs(args)
 
 		if err := resume.Run(cfg); err != nil {
-			exitOnError(err, 1)
+			return err
 		}
+
+		return nil
 	},
 }
 

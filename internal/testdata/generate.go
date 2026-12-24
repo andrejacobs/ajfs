@@ -72,7 +72,7 @@ func generateDiffFiles(rootDir string) {
 	// d+++++ dir2
 	// f+++++ dir2/rhs-only
 
-	// d~~sl~ .				<-- valid
+	// d~~~l~ .				<-- valid (directory sizes are not compared)
 	// d~~~l~ both
 	// f~~s~~ both/6.txt
 	// f~m~~~ both/7.txt
